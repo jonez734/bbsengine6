@@ -12,8 +12,9 @@ visibility filter `visible_options`, and the command reader `read_menu`. A menu 
 - `bbsengine6/py/src/bbsengine6/registry.py` — the generic `Registry` the menus are built on.
 - `bbsengine6/py/src/bbsengine6/io/echo.py` — the `menu.item.enabled` / `menu.item.disabled` skin keys.
 
-The casino client menu (`casino/src/casino/client/menu.py`) is the first full consumer. Remaining
-consumer work is tracked in [`todo/menu_next.md`](../todo/menu_next.md).
+The casino client menu (`casino/src/casino/client/menu.py`) is the first full consumer; empyre's main
+menu (`empyre/src/empyre/main.py`) is a key-mode consumer. Remaining consumer work is tracked in
+[`handbook/todo/menu_next.md`](../todo/menu_next.md).
 
 ## Design
 

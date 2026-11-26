@@ -24,6 +24,9 @@ Finished work is described in the spec, not here.
   is refused. The alias rule applies only when `X` is protected (`a2181f6`).
 - F1 help: `help=` as a callable over the visible menu, in letteredolive (`5dcef86`).
 - Casino's root, game, and bank menus read through key mode (`ffe0f4f`, `cfbd047`, `2a99327`).
+- Empyre's main menu reads through key mode (empyre `d5f76f9`): `X` is the exit with `Q` as its alias,
+  the rows come from the same table as the options, and recorded transcripts for every key are
+  byte-identical before and after.
 
 ## Open: `menu_spec` (menu groups)
 
