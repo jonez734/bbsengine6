@@ -90,3 +90,26 @@ def test_current_account_is_the_effective_user():
 def test_current_account_none_for_unknown_uid():
     with patch("os.geteuid", return_value=987654):
         assert util.current_account() is None
+
+
+# A utmp host is only an address when it parses as one. A desktop terminal writes an X display name (":0") or
+# a local marker ("local"); those are not client addresses and must never reach the inet column of engine.__session.
+
+
+@pytest.mark.parametrize("host", [":0", ":0.0", "local", "desktop.example.com", "not-an-ip"])
+def test_a_non_address_utmp_host_is_not_returned(monkeypatch, host):
+    with _utmp(host):
+        assert util.getremoteaddr() is None
+        assert util.remoteaddr_source() is None
+
+
+def test_a_non_address_utmp_host_falls_through_to_the_ssh_environment(monkeypatch):
+    monkeypatch.setenv("SSH_CLIENT", "203.0.113.9 50000 22")
+    with _utmp(":0"):
+        assert util.getremoteaddr() == "203.0.113.9"
+        assert util.remoteaddr_source() == "ssh_env"
+
+
+def test_a_non_address_utmp_host_with_no_environment_is_none():
+    with _utmp(":0"):
+        assert util.getremoteaddr() is None

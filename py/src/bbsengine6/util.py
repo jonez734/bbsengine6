@@ -1481,6 +1481,23 @@ def _ssh_env_address() -> Optional[str]:
     return None
 
 
+import ipaddress as _ipaddress
+
+
+def _as_address(host: Optional[str]) -> Optional[str]:
+    """``host`` as canonical IP text, or None when it is not an address.
+
+    A desktop terminal's utmp host is an X display name (``:0``) or a marker (``local``). Those are not client
+    addresses, and they must not reach the ``inet`` column of ``engine.__session``.
+    """
+    if not host:
+        return None
+    try:
+        return str(_ipaddress.ip_address(host.strip()))
+    except ValueError:
+        return None
+
+
 def _resolve_remoteaddr() -> tuple[Optional[str], Optional[str]]:
     """``(address, source)``: the utmp address first, else the SSH environment, else ``(None, None)``.
 
@@ -1491,7 +1508,7 @@ def _resolve_remoteaddr() -> tuple[Optional[str], Optional[str]]:
     from . import utmp
 
     env_addr = _ssh_env_address()
-    utmp_addr = utmp.current_origin()
+    utmp_addr = _as_address(utmp.current_origin())
     if utmp_addr is not None:
         if env_addr is not None and env_addr != utmp_addr:
             io.echo(
