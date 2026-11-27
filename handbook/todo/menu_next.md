@@ -15,6 +15,15 @@ Finished work is described in the spec, not here.
 - `menu.item.enabled` / `menu.item.disabled` skin keys match `listbox.item.*` (`fd04d09`,
   `a25c76e`).
 
+## Done (always-protected X and Q)
+
+- `X` and `Q` are always protected in key mode. `read_menu` merges a caller's `protected` tuple with
+  `("X", "Q")`, so a caller can add keys but cannot remove them. An option other than the exit may not take
+  `X` or `Q`. Tests: `py/tests/test_menu_next_always_protected.py`.
+- Two existing key-mode tests gave their exit no `Q` alias, which the new rule refuses. They now give `X` the
+  `Q` alias (`test_menu_next_key.py`).
+- Consumers: empyre's town and combat still pass `protected=("Q",)`; that override is removed in the empyre build.
+
 ## Done (key mode, protected exits, F1)
 
 - Key mode: `read_menu(mode="key")`, one key through `reader`, uppercase, `default` on Enter,

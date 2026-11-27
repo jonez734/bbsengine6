@@ -121,18 +121,18 @@ def test_an_exception_from_the_action_propagates():
 
     spec = (
         MenuOption(letter="B", label="Blackjack", action=boom),
-        MenuOption(letter="X", label="Exit", action=lambda a: "bye"),
+        MenuOption(letter="X", label="Exit", aliases=("Q",), action=lambda a: "bye"),
     )
     with pytest.raises(RuntimeError, match="action failed"):
-        read_menu("p: ", spec, mode="key", protected=("X",), reader=Keys("B"))
+        read_menu("p: ", spec, mode="key", reader=Keys("B"))
 
 
 def test_an_option_without_an_action_returns_no_result():
     spec = (
         MenuOption(letter="B", label="Blackjack"),
-        MenuOption(letter="X", label="Exit"),
+        MenuOption(letter="X", label="Exit", aliases=("Q",)),
     )
-    choice = read_menu("p: ", spec, mode="key", protected=("X",), reader=Keys("B"))
+    choice = read_menu("p: ", spec, mode="key", reader=Keys("B"))
     assert choice == Choice("B", None, None, None)
     assert choice.result is None
 

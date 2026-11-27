@@ -146,7 +146,9 @@ same interaction as `io.inputchoice`, so casino and zoidoffice menus can use it.
   A key that names one is refused like an unmatched key.
 - Line mode is unchanged, and returns lowercase keys.
 
-**Protected exits.** Key mode protects `("X", "Q")` by default; a menu may pass its own tuple.
+**Protected exits.** `X` and `Q` are always protected in key mode. A menu may add protected keys with its own
+tuple, but cannot remove `X` or `Q`: a caller passing `protected=("Q",)` still has `X` protected. An option
+other than the exit may not take `X` or `Q`.
 A protected key is owned by its option, and no other option may use it:
 
 - the spec must define the protected option, or `read_menu` raises `ValueError` at build time;

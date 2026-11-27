@@ -191,6 +191,16 @@ def _completions(prefix: str, table: dict, state: Any, check) -> list[str]:
 PROTECTED_EXITS = ("X", "Q")
 
 
+def _effective_protected(protected) -> tuple:
+    """X and Q are always protected. A caller's tuple can add keys; it cannot remove them."""
+    merged = list(PROTECTED_EXITS)
+    for letter in protected or ():
+        key = letter.upper()
+        if key not in merged:
+            merged.append(key)
+    return tuple(merged)
+
+
 def _protected_table(options: list, protected: tuple) -> dict[str, MenuOption]:
     """Resolve each protected key to the option that owns it, refusing any conflicting spec.
 
@@ -230,11 +240,12 @@ def _protected_table(options: list, protected: tuple) -> dict[str, MenuOption]:
     # keeps Q as an ordinary exit option.
     if "X" in wanted:
         exit_option = table["X"]
-        for letter in wanted:
-            if letter == "X":
-                continue
-            if table[letter] is not exit_option and letter in by_letter:
-                raise ValueError(f"protected key {letter!r} belongs to the exit, not an option")
+        # X is the exit: the option that owns X must be the one that answers to Q. An ordinary option that
+        # takes X (here "X" is its letter) while another option holds Q is refused.
+        if "Q" in wanted and table["Q"] is not exit_option:
+            raise ValueError("protected key 'X' must be the exit option, not another option")
+        if exit_option.letter.upper() != "X" and "X" not in {a.upper() for a in exit_option.aliases}:
+            raise ValueError("protected key 'X' must be the exit option, not another option")
     return table
 
 
@@ -339,7 +350,7 @@ def _read_key(
     read_key = reader if reader is not None else _default_reader
 
     options = list(spec)
-    protected_table = _protected_table(options, protected)
+    protected_table = _protected_table(options, _effective_protected(protected))
     table = _index(options, state, check)
     # Protected exits are always offered and never gated.
     for letter, opt in protected_table.items():
