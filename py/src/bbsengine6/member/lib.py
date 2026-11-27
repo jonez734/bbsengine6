@@ -394,6 +394,18 @@ def getcurrentmoniker(args, **kwargs):
     return _work(conn)
 
 
+def set_current_moniker(moniker: str) -> None:
+    """Set the member for this run, as authenticated through bed.
+
+    An application that signs the member in through bed (not through the OS login) calls this once after
+    authentication. getcurrentmoniker() then returns ``moniker`` for the rest of the run, without a database query.
+    Undo it with clear_current_moniker_cache().
+    """
+    if not moniker:
+        raise ValueError("set_current_moniker: moniker is required")
+    _threadlocal.moniker = moniker
+
+
 def clear_current_moniker_cache() -> None:
     """Clear the thread-local moniker cache.
 
