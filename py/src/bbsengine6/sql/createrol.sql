@@ -105,6 +105,8 @@ DECLARE
   is_sysop  BOOLEAN;
   is_term   BOOLEAN;
   is_web    BOOLEAN;
+  is_empyre BOOLEAN;
+  is_casino BOOLEAN;
 BEGIN
   SELECT pr.rolname, mm.moniker
     INTO rname, m_moniker
@@ -119,6 +121,8 @@ BEGIN
   is_sysop := engine.checkmemberflag('sysop', m_moniker);
   is_term  := engine.checkmemberflag('term',  m_moniker);
   is_web   := engine.checkmemberflag('web',   m_moniker);
+  is_empyre := engine.checkmemberflag('EMPYRE', m_moniker);
+  is_casino := engine.checkmemberflag('CASINO', m_moniker);
 
   IF is_sysop THEN
     IF NOT pg_has_role(rname, 'sysop', 'MEMBER') THEN
@@ -148,6 +152,25 @@ BEGIN
     IF pg_has_role(rname, 'web', 'MEMBER') THEN
       EXECUTE format('REVOKE web FROM %I', rname);
     END IF;
+  END IF;
+
+  -- Game roles: a member holds empyre_member only with the EMPYRE flag, and casino_member only with CASINO.
+  -- Each role is granted independently, so one game never grants the other. Role must exist (created by the
+  -- game's grant file); a missing role is skipped, not an error.
+  IF is_empyre AND to_regrole('empyre_member') IS NOT NULL THEN
+    IF NOT pg_has_role(rname, 'empyre_member', 'MEMBER') THEN
+      EXECUTE format('GRANT empyre_member TO %I', rname);
+    END IF;
+  ELSIF to_regrole('empyre_member') IS NOT NULL AND pg_has_role(rname, 'empyre_member', 'MEMBER') THEN
+    EXECUTE format('REVOKE empyre_member FROM %I', rname);
+  END IF;
+
+  IF is_casino AND to_regrole('casino_member') IS NOT NULL THEN
+    IF NOT pg_has_role(rname, 'casino_member', 'MEMBER') THEN
+      EXECUTE format('GRANT casino_member TO %I', rname);
+    END IF;
+  ELSIF to_regrole('casino_member') IS NOT NULL AND pg_has_role(rname, 'casino_member', 'MEMBER') THEN
+    EXECUTE format('REVOKE casino_member FROM %I', rname);
   END IF;
 END;
 $$ LANGUAGE plpgsql;
