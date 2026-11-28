@@ -260,8 +260,14 @@ def read_menu(
     reader: Any = None,
     mode: str = "line",
     protected: tuple = PROTECTED_EXITS,
+    refused: Any = None,
+    reason_for: Any = None,
 ) -> Choice:
     """Read one command line and return the chosen option as a :class:`Choice`.
+
+    ``refused(module_path, reason)`` is called in key mode when the chosen option carries a ``module_path`` and its
+    action returned a false result, meaning the module did not run. ``reason_for(module_path)`` supplies the reason
+    (the host decides what it means). Both are optional; without them nothing is reported.
 
     Args:
         prompt: prompt text, passed to ``io.inputstring``.
@@ -279,7 +285,8 @@ def read_menu(
     """
     if mode == "key":
         return _read_key(prompt, spec, state=state, check=check, default=default,
-                         help=help, reader=reader, protected=protected)
+                         help=help, reader=reader, protected=protected,
+                         refused=refused, reason_for=reason_for)
     if mode != "line":
         raise ValueError(f"mode must be 'line' or 'key', not {mode!r}")
 
@@ -337,6 +344,8 @@ def _read_key(
     help: Any,
     reader: Any,
     protected: tuple,
+    refused: Any = None,
+    reason_for: Any = None,
 ) -> Choice:
     """Key mode: read one key, run the matched option's action, and return its ``Choice``.
 
@@ -377,4 +386,7 @@ def _read_key(
             continue
         opt, _sub = hit
         result = opt.action(state) if opt.action is not None else None
+        if result is False and opt.module_path and refused is not None:
+            reason = reason_for(opt.module_path) if reason_for is not None else None
+            refused(opt.module_path, reason or "failed")
         return Choice(opt.letter.upper(), None, None, result)
