@@ -346,7 +346,13 @@ def _edit(args, mode, member, **kwargs):
         elif ch == "M":
             io.echo("Moniker")
             _moniker = member["moniker"]
-            moniker = io.inputstring("moniker:", _moniker, args=args)
+            moniker = io.inputstring(
+                "moniker:",
+                _moniker,
+                args=args,
+                completer=io.completemoniker(conn, "engine.__member", ["moniker"]),
+                completerdelims="",
+            )
             if _moniker != moniker:
                 if (
                     libmember.verifyMemberFound(
@@ -659,15 +665,22 @@ def edit(args, **kwargs):
     Loginid renames are refused.
     """
     io.echo(f"bbsengine.con.member.edit.100: {kwargs=}", level="debug")
-    buf = io.inputstring(
-        "{var:promptcolor}loginid or moniker: {var:inputcolor}", "", noneok=True
-    )
-    io.echo("{/all}")
-    if buf is None:
-        return None
-
     if "pool" not in kwargs or kwargs["pool"] is None:
         io.echo("bbsengine.con.member.edit.200: pool missing", level="error")
+        return None
+
+    # Tab completes an existing loginid or moniker. The lookup connection serves
+    # completion only; the edit below opens its own transaction.
+    with database.connect(args, pool=kwargs["pool"], auto_commit=True) as lookup:
+        buf = io.inputstring(
+            "{var:promptcolor}loginid or moniker: {var:inputcolor}",
+            "",
+            noneok=True,
+            completer=io.completemoniker(lookup, "engine.__member", ["loginid", "moniker"]),
+            completerdelims="",
+        )
+    io.echo("{/all}")
+    if buf is None:
         return None
 
     with database.connect(args, pool=kwargs["pool"], auto_commit=False) as conn:

@@ -54,6 +54,7 @@ with warnings.catch_warnings():
     from .getch import set_getch_impl, get_getch_impl
 
     from .inputcompleter import inputcompleter
+    from .completemoniker import completemoniker
 
 
 def getterminalwidth() -> int:
@@ -125,4 +126,5 @@ __all__ = [
     "getterminalheight",
     "install_signal_handlers",
     "inputcompleter",
+    "completemoniker",
 ]
