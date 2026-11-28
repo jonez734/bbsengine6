@@ -844,21 +844,21 @@ def check(args, modulename, op="run", *, package: Optional[str] = None, **kwargs
 
     # Using _check_func_signature from asimov for validation
     if not _check_func_signature(m.init, _stub_init):
-        io.echo("init() signature invalid", level="error")
+        io.echo(f"init() signature invalid in {_where(m, m.init)}", level="error")
         return False
 
     if not _check_func_signature(m.buildargs, _stub_buildargs):
-        io.echo("buildargs() signature invalid", level="error")
+        io.echo(f"buildargs() signature invalid in {_where(m, m.buildargs)}", level="error")
         return False
 
     if not _check_func_signature(m.main, _stub_main):
-        io.echo("main() signature invalid", level="error")
+        io.echo(f"main() signature invalid in {_where(m, m.main)}", level="error")
         return False
 
     sig_access = inspect.signature(m.access)
     if not _check_func_signature(m.access, _stub_access):
         io.echo(
-            f"access() signature mismatch\n"
+            f"access() signature mismatch in {_where(m, m.access)}\n"
             f"Expected:\n  access{inspect.signature(_stub_access)}\n"
             f"Found:\n  access{sig_access}",
             level="error",
@@ -1189,6 +1189,24 @@ def _with_real_annotations(func: Callable) -> Callable:
     clone.__kwdefaults__ = getattr(func, "__kwdefaults__", None)
     clone.__annotations__ = hints
     return clone
+
+
+def _where(m, func=None) -> str:
+    """The module path and source file a signature error belongs to, for the error message.
+
+    ``m`` is the loaded module; ``func`` (optional) is the function that failed. The file is the function's own
+    source when it can be found, otherwise the module's __file__.
+    """
+    modpath = getattr(m, "__name__", "?")
+    src = None
+    if func is not None:
+        try:
+            src = inspect.getsourcefile(func)
+        except (TypeError, OSError):
+            src = None
+    if not src:
+        src = getattr(m, "__file__", None) or "?"
+    return f"{modpath} ({src})"
 
 
 def check_signature(obj: object, stub: Callable, *, name: str) -> None:

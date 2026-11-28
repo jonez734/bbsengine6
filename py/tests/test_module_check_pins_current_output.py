@@ -98,7 +98,7 @@ class TestSignatureMismatch(_Pinned):
 
         result = self.run_check(init=bad_init, access=_good_access, buildargs=_good_buildargs, main=_good_main)
         self.assertFalse(result)
-        self.assertIn("init() signature invalid", [t for t, _ in self.messages])
+        self.assertTrue(any(t.startswith("init() signature invalid in ") for t, _ in self.messages), self.messages)
 
     def test_a_main_with_a_default_on_args_fails(self):
         def bad_main(args=None, **kwargs):
@@ -106,7 +106,7 @@ class TestSignatureMismatch(_Pinned):
 
         result = self.run_check(init=_good_init, access=_good_access, buildargs=_good_buildargs, main=bad_main)
         self.assertFalse(result)
-        self.assertIn("main() signature invalid", [t for t, _ in self.messages])
+        self.assertTrue(any(t.startswith("main() signature invalid in ") for t, _ in self.messages), self.messages)
 
     def test_access_that_rejects_the_op_fails_with_an_expected_and_found_message(self):
         def bad_access(args, op_name, **kwargs):
