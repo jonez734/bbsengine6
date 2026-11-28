@@ -1,4 +1,4 @@
-# yummyjam: run the collation upgrade (not started)
+# yummyjam: run the collation upgrade (deferred)
 
 yummyjam is an application database. Its recorded collation version is 2.42; the OS provides 2.44, so it warns on
 every connect. Owner `jam`. No open connections at last check.
@@ -22,3 +22,7 @@ if both pass with no mismatch and no skipped column. A failure leaves the versio
 
 - [ ] Connect and confirm no collation warning is printed.
 - [ ] Keep captures/collation-upgrade-yummyjam.log with the record of the run.
+
+## Status
+
+Deferred by the owner. Not run. Still at collation 2.42; run the steps above when it is wanted.
