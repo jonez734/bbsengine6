@@ -126,6 +126,9 @@ def _ensure_login_role(
             superuser=False,
             createdb=False,
             createrole=False,
+            # INHERIT: the member role uses the grants of the groups it belongs to (member, and the game roles
+            # empyre_member and casino_member). Without it, membership grants nothing.
+            inherit=True,
         )
         if not ok:
             util.logentry(

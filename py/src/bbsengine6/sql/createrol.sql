@@ -159,7 +159,7 @@ BEGIN
   -- game's grant file); a missing role is skipped, not an error.
   IF is_empyre AND to_regrole('empyre_member') IS NOT NULL THEN
     IF NOT pg_has_role(rname, 'empyre_member', 'MEMBER') THEN
-      EXECUTE format('GRANT empyre_member TO %I', rname);
+      EXECUTE format('GRANT empyre_member TO %I WITH INHERIT TRUE', rname);
     END IF;
   ELSIF to_regrole('empyre_member') IS NOT NULL AND pg_has_role(rname, 'empyre_member', 'MEMBER') THEN
     EXECUTE format('REVOKE empyre_member FROM %I', rname);
@@ -167,7 +167,7 @@ BEGIN
 
   IF is_casino AND to_regrole('casino_member') IS NOT NULL THEN
     IF NOT pg_has_role(rname, 'casino_member', 'MEMBER') THEN
-      EXECUTE format('GRANT casino_member TO %I', rname);
+      EXECUTE format('GRANT casino_member TO %I WITH INHERIT TRUE', rname);
     END IF;
   ELSIF to_regrole('casino_member') IS NOT NULL AND pg_has_role(rname, 'casino_member', 'MEMBER') THEN
     EXECUTE format('REVOKE casino_member FROM %I', rname);

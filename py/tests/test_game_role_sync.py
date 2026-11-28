@@ -79,3 +79,21 @@ def test_casino_follows_the_casino_flag_independently(conn):
         cur.execute("select engine.syncpgrolegroups(%s)", (moniker,))
     conn.commit()
     assert not _member_of(conn, role, "casino_member")
+
+
+def test_a_game_role_membership_passes_its_grants_through(conn):
+    """The membership must inherit: a member of empyre_member gets the empyre grants, not only the membership."""
+    moniker = "opencode"
+    role = _role_for(conn, moniker)
+    assert role
+    _set_flag(conn, moniker, "EMPYRE", True)
+    with conn.cursor() as cur:
+        cur.execute("select engine.syncpgrolegroups(%s)", (moniker,))
+    conn.commit()
+    with conn.cursor() as cur:
+        cur.execute("select has_table_privilege(%s, 'empyre.__player', 'INSERT')", (role,))
+        assert cur.fetchone()[0] is True, f"{role} is a member of empyre_member but does not get its grants"
+    _set_flag(conn, moniker, "EMPYRE", False)
+    with conn.cursor() as cur:
+        cur.execute("select engine.syncpgrolegroups(%s)", (moniker,))
+    conn.commit()
