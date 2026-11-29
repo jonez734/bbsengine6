@@ -1424,14 +1424,23 @@ def echo_file(
     wordwrap: bool = True,
     end: str = "",
 ) -> None:
-    """Echo contents of a file with optional paging."""
+    """Echo contents of a file, pausing every page_size lines.
+
+    page_size of 0 (or less) means no paging. Each pause asks "More?" with inputboolean(), so it reads the terminal's
+    keys like every other prompt; answering N stops the file. inputboolean is imported here because it imports echo
+    from this module, so a top-level import would be circular.
+    """
+    from .inputboolean import inputboolean
+
+    paging = page_size > 0
     with open(filepath, "r") as f:
         line_count = 0
         for line in f:
             echo(line, end=end, raw=raw, wordwrap=wordwrap)  # don't add extra newline
             line_count += 1
-            if line_count % page_size == 0:
-                input("More?")  # wait every page
+            if paging and line_count % page_size == 0:
+                if inputboolean("More? ", "Y") is not True:
+                    return
 
 
 # @since 20251212
