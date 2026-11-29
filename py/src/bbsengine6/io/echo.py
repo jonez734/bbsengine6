@@ -1417,6 +1417,26 @@ def echo(
         return logentry(original_text, level=level)
 
 
+def _pager_getch():
+    """Read one key for the pager. A timeout returns None, which the pager ignores."""
+    from .getch import getch_str
+
+    return getch_str(timeout=1.0)
+
+
+def _pager_prompt(text: str) -> None:
+    """Show the pager prompt on the current line, without a newline."""
+    echo(text, end="", flush=True)
+
+
+def _pager_erase() -> None:
+    """Clear the pager prompt: return to column 0 and erase the whole line."""
+    echo(f"\r{CSI}2K", end="", flush=True, raw=True)
+
+
+PAGER_PROMPT = "More? space=next page  enter=next line  q=quit  ?=help"
+
+
 def echo_file(
     filepath: str,
     page_size: int = 20,
@@ -1424,23 +1444,31 @@ def echo_file(
     wordwrap: bool = True,
     end: str = "",
 ) -> None:
-    """Echo contents of a file, pausing every page_size lines.
+    """Echo a file, pausing every page_size lines for a key.
 
-    page_size of 0 (or less) means no paging. Each pause asks "More?" with inputboolean(), so it reads the terminal's
-    keys like every other prompt; answering N stops the file. inputboolean is imported here because it imports echo
-    from this module, so a top-level import would be circular.
+    The pager is bbsengine6.io.pager: page_lines() yields lines and Pause markers, and this function reads each key with
+    getch and sends the action back. space shows the next page, enter the next line, q/Q quits, and ?/F1 show the key
+    help. The prompt is erased after every key. page_size of 0 (or less) means no paging.
     """
-    from .inputboolean import inputboolean
+    from .pager import Pause, handle_key, page_lines, HELP, HELP_TEXT, QUIT
 
-    paging = page_size > 0
     with open(filepath, "r") as f:
-        line_count = 0
-        for line in f:
-            echo(line, end=end, raw=raw, wordwrap=wordwrap)  # don't add extra newline
-            line_count += 1
-            if paging and line_count % page_size == 0:
-                if inputboolean("More? ", "Y") is not True:
+        gen = page_lines((line for line in f), page_size)
+        item = next(gen, None)
+        while item is not None:
+            if isinstance(item, Pause):
+                _pager_prompt(PAGER_PROMPT)
+                action = handle_key(_pager_getch())
+                _pager_erase()
+                if action == HELP:
+                    echo(HELP_TEXT)
+                if action == QUIT:
+                    gen.close()
                     return
+                item = gen.send(action)
+                continue
+            echo(item, end=end, raw=raw, wordwrap=wordwrap)  # don't add extra newline
+            item = next(gen, None)
 
 
 # @since 20251212
