@@ -25,7 +25,12 @@
 - Running the parent commit in a git worktree made five path-sensitive tests fail (`test_doc_member_refs_current` x2,
   `test_startup_subpackage` x3). They pass in the real checkout. Compare commits in the same real checkout.
 
+## Parent comparison (done, in the real checkout, on the pty)
+
+- Parent `e2f91cc`: 20 failed, 3332 passed.
+- Pager commit `93b0c76`: 20 failed, 3353 passed.
+- Failing sets identical (`diff` empty). The pager commit adds 21 passing tests and no failures.
+
 ## Open
 
-- [ ] Confirm the parent-commit comparison in the real checkout (check out `93b0c76^` in place, run, check out back).
 - [ ] Step 8 of the pager work: a live terminal check. This runner gives a pty, but not a BBS session.
