@@ -18,12 +18,15 @@ class completemoniker:
         conn: an open psycopg connection (used for the query only).
         table: schema-qualified table name, e.g. ``"engine.__member"``.
         columns: column names to match against, e.g. ``["moniker"]``.
+        where: optional ``(column, value)`` equality filter, e.g. ``("playermoniker", "alice")``
+            so a player completes only their own rows. The value is a bound parameter.
     """
 
-    def __init__(self, conn, table: str, columns: list[str]):
+    def __init__(self, conn, table: str, columns: list[str], where: tuple | None = None):
         self.conn = conn
         self.table = table
         self.columns = list(columns)
+        self.where = where
 
     def _table_identifier(self):
         schema, _, name = self.table.rpartition(".")
@@ -33,16 +36,23 @@ class completemoniker:
 
     def _query(self, word: str):
         table = self._table_identifier()
+        extra = sql.SQL("")
+        extra_params: tuple = ()
+        if self.where is not None:
+            wcol, wval = self.where
+            extra = sql.SQL(" and {wcol} = %s").format(wcol=sql.Identifier(wcol))
+            extra_params = (wval,)
         selects = [
             sql.SQL("select distinct {col} as value from {tbl} where {col} like %s").format(
                 col=sql.Identifier(col), tbl=table
-            )
+            ) + extra
             for col in self.columns
         ]
         union = sql.SQL(" union ").join(selects)
         query = sql.SQL("select value from ({u}) as m order by value").format(u=union)
-        # One LIKE per column, so one parameter per column.
-        return query, (f"{word}%",) * len(self.columns)
+        # One LIKE per column, then the optional filter value for each branch.
+        params = tuple(x for _ in self.columns for x in ((f"{word}%",) + extra_params))
+        return query, params
 
     def __call__(self, word: str, **kwargs) -> list[str]:
         if not self.columns:

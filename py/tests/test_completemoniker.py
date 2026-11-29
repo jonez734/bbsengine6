@@ -114,3 +114,19 @@ def test_query_is_built_with_psycopg_sql(monkeypatch):
     c("a")
     assert isinstance(seen["query"], sql.Composed)
     assert seen["params"] == ("a%", "a%")
+
+
+def test_where_restricts_matches_to_one_owner(scratch):
+    """Ship names are completed only for the player's own ships: an optional (column, value) filter."""
+    with scratch.cursor() as cur:
+        cur.execute("alter table cm_test.scratch add column owner text")
+        cur.execute("update cm_test.scratch set owner = 'p1' where loginid in ('alice', 'albert')")
+        cur.execute("update cm_test.scratch set owner = 'p2' where loginid not in ('alice', 'albert')")
+    scratch.commit()
+    c = cm.completemoniker(scratch, "cm_test.scratch", ["moniker"], where=("owner", "p1"))
+    assert c("al") == ["albert", "Alice"]
+
+
+def test_where_without_matches_returns_empty(scratch):
+    c = cm.completemoniker(scratch, "cm_test.scratch", ["moniker"], where=("loginid", "nobody"))
+    assert c("") == []
