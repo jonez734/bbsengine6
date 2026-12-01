@@ -139,6 +139,7 @@ except (OSError, ValueError):
     pass  # Signal not supported on this platform
 
 
+from .. import bottombar
 from ..message import cache as _msg_cache
 from . import common as _common
 from .common import (
@@ -631,27 +632,15 @@ def _update_bottombar_on_notification() -> bool:
             return False
         it.bottombar_status = notification_status
 
+    # The status is shown as the bottombar's own fragment (see bottombar._get_notification_status), so the bar is
+    # redrawn once. No separate [status] line is drawn on top of it.
     try:
-        # The status string, e.g. "F2: messages (3)".
-        if notification_status:
-            # Try to use echo_commands to position cursor and display notification
-            try:
-                from . import terminal
+        from .. import bottombar as _bottombar
 
-                last_line = terminal.lines()
-                echo(
-                    f"{{savecursor}}{{bottombarcolor}}{{curpos:{last_line},0}}[{notification_status}]{{/all}}{{restorecursor}}",
-                    end="",
-                    flush=True,
-                    wordwrap=False,
-                )
-            except Exception:
-                # Fallback: output with newline if curpos fails
-                echo(f"\n[{notification_status}]", flush=True)
-        return True
+        _bottombar.repaint()
     except Exception:
-        # Silently handle all other errors to avoid crashing getch
-        return False
+        echo_traceback("bbsengine6.io.getch._update_bottombar_on_notification:")
+    return True
 
 
 def _get_urgency_color(urgency) -> str:

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 getch = importlib.import_module("bbsengine6.io.getch")
+bottombar = importlib.import_module("bbsengine6.bottombar")
 
 
 @pytest.fixture(autouse=True)
@@ -20,10 +21,12 @@ def _reset_flag():
 
 
 def _draw(status):
+    """Run one update. Returns (whether the bar was redrawn, the status it was asked to show)."""
     with patch.object(getch.screen, "get_notification_status", return_value=status), \
-         patch.object(getch, "echo") as echo:
+         patch.object(getch.bottombar, "repaint", return_value=True) as repaint:
         result = getch._update_bottombar_on_notification()
-    return result, " ".join(str(c.args[0]) for c in echo.call_args_list if c.args)
+    shown = status if repaint.called else ""
+    return result, shown
 
 
 @pytest.mark.unit

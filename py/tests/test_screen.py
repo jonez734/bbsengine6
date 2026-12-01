@@ -287,15 +287,15 @@ class TestRenderRightstack:
         result = _render_bottombar_fragments()
         assert result == "first | last"
 
-    def test_notification_status_prepended(self):
-        """Test that notification status is prepended when present."""
+    def test_notification_status_is_appended(self):
+        """The unread marker goes after the app's fragments, never before them."""
         screen._bottombar_fragments.append("module status")
 
         with patch("bbsengine6.io.screen.get_notification_status") as mock_notif:
             mock_notif.return_value = "F2: notify (5)"
             result = _render_bottombar_fragments()
 
-        assert result == "F2: notify (5) | module status"
+        assert result == "module status | F2: notify (5)"
 
     def test_notification_empty_not_added(self):
         """Test that empty notification status doesn't add prefix."""
@@ -308,8 +308,8 @@ class TestRenderRightstack:
         assert result == "module status"
         assert "|" not in result
 
-    def test_notification_before_all_items(self):
-        """Test notification is always first in output."""
+    def test_notification_after_all_items(self):
+        """The notification is last in the output, so the bar's left side stays the app's."""
         screen._bottombar_fragments.append("item1")
         screen._bottombar_fragments.append("item2")
 
@@ -317,8 +317,8 @@ class TestRenderRightstack:
             mock_notif.return_value = "F2: notify (1)"
             result = _render_bottombar_fragments()
 
-        assert result.startswith("F2: notify (1)")
-        assert result == "F2: notify (1) | item1 | item2"
+        assert result.startswith("item1")
+        assert result == "item1 | item2 | F2: notify (1)"
 
     def test_exception_in_callable_caught(self):
         """Test that exceptions in callables are caught gracefully."""

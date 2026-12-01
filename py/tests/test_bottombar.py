@@ -215,13 +215,14 @@ class TestFragmentRegistryContext:
 
 
 class TestNotificationStatus:
-    def test_notification_prepended_when_present(self):
+    def test_notification_is_appended_after_the_fragments(self):
+        """The unread marker sits after the app's fragments, never in front of them (the left is the app's)."""
         r = FragmentRegistry(name="test")
         r.register("a")
         r.register("b")
         with patch("bbsengine6.bottombar._get_notification_status") as mock:
             mock.return_value = "F2: notify (5)"
-            assert r.render() == "F2: notify (5) | a | b"
+            assert r.render() == "a | b | F2: notify (5)"
 
     def test_no_notification_when_empty(self):
         r = FragmentRegistry(name="test")

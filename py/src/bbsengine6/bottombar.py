@@ -384,7 +384,8 @@ class FragmentRegistry:
             pool=merged.get("pool"),
         )
         if notification:
-            parts.insert(0, notification)
+            # The marker goes after the other fragments, not in front of them: the bar's left side is the app's.
+            parts.append(notification)
 
         return " | ".join(parts)
 

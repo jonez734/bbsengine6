@@ -144,7 +144,7 @@ def _render_bottombar_fragments(**kwargs) -> str:
 
     notification_status = get_notification_status(**kwargs)
     if notification_status:
-        parts.insert(0, notification_status)
+        parts.append(notification_status)
 
     return " | ".join(parts)
 
