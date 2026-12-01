@@ -129,6 +129,157 @@ class BankService:
             "new_balance": new_balance,
         }
 
+    def issue(self, app: str, amount: int, reason: str, *, sysop: bool) -> Dict[str, Any]:
+        """Print money into ``<app>_bank``: sysop-only, unlimited, reason required, existing accounts only.
+
+        ``"_bank"`` is added here, so callers name the app (``"zoid6"``), not the account. An unknown app is refused and
+        no account is created, so a typo cannot open a new bank. Every refusal happens before anything is written; a
+        refused issue changes no balance and writes no transaction row. A success writes one ``issue`` row.
+        """
+        from bbsengine6 import database
+
+        if sysop is not True:
+            return {"success": False, "message": "only a sysop may issue money"}
+        if not isinstance(app, str) or not app.strip():
+            return {"success": False, "message": "an app name is required"}
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+            return {"success": False, "message": "amount must be a positive whole number"}
+        if not isinstance(reason, str) or not reason.strip():
+            return {"success": False, "message": "a reason is required"}
+
+        account = f"{app.strip()}_bank"
+
+        def _work(cur: Any) -> Dict[str, Any]:
+            cur.execute("SELECT id, moniker, balance FROM bank.__account WHERE moniker = %s FOR UPDATE", (account,))
+            row = cur.fetchone()
+            if row is None:
+                return {"success": False, "message": f"no bank account named {account}"}
+            cur.execute(
+                "UPDATE bank.__account SET balance = balance + %s WHERE id = %s RETURNING balance",
+                (amount, row["id"]),
+            )
+            new_balance = int(cur.fetchone()["balance"])
+            cur.execute(
+                """INSERT INTO bank.__transaction
+                   (accountid, amount, transactiontype, description, membermoniker)
+                   VALUES (%s, %s, 'issue', %s, %s)""",
+                (row["id"], amount, reason, account),
+            )
+            return {"success": True, "message": f"Issued {amount} to {account}", "new_balance": new_balance}
+
+        with database.connect(self.args) as conn:
+            with database.cursor(conn) as cur:
+                outcome = _work(cur)
+            if outcome.get("success"):
+                conn.commit()
+            else:
+                conn.rollback()
+        if outcome.get("success"):
+            logentry(reason, module="bank", action="issue", moniker=account, amount=amount)
+        return outcome
+
+    def _account_exists(self, name: str) -> bool:
+        from bbsengine6 import database
+
+        with database.connect(self.args) as conn:
+            with database.cursor(conn) as cur:
+                cur.execute("SELECT 1 FROM bank.__account WHERE moniker = %s", (name,))
+                return cur.fetchone() is not None
+
+    def install_app_account(self, app: str, amount: int, *, pool: str = "zoid6_bank") -> Dict[str, Any]:
+        """Fund ``<app>_bank`` from ``pool`` with ``amount``, once. Install code only.
+
+        If the app account already holds a balance, nothing is moved and the result is ``skipped``. This is what makes
+        ``<app> --install`` safe to run again. The move itself is ``allocate``, so it is atomic and written as
+        ``allocate_out`` / ``allocate_in``.
+        """
+        if not isinstance(app, str) or not app.strip():
+            return {"success": False, "message": "an app name is required"}
+        account = f"{app.strip()}_bank"
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+            return {"success": False, "message": "amount must be a positive whole number"}
+
+        if self._account_exists(account) and self.get_balance(account) > 0:
+            return {"success": True, "skipped": True, "message": f"{account} already funded"}
+        result = self.allocate(pool, account, amount, f"{app.strip()} install")
+        if not result.get("success"):
+            return {"success": False, "message": result.get("message", "allocation failed")}
+        return {"success": True, "message": f"Funded {account} with {amount} from {pool}"}
+
+    def allocate(self, from_bank: str, to_bank: str, amount: int, reason: str) -> Dict[str, Any]:
+        """Move ``amount`` from one bank account to another, atomically. For install code only.
+
+        This is system-initiated, so it bypasses the transfer approval flow. It is not reachable from any console menu.
+        Both account rows are locked ``FOR UPDATE`` in ascending id order. Every refusal is checked before anything is
+        written, so a refused allocation changes no balance and writes no transaction row. Both sides are recorded as
+        ``allocate_out`` and ``allocate_in``.
+        """
+        from bbsengine6 import database
+
+        if not isinstance(from_bank, str) or not from_bank.strip() or not isinstance(to_bank, str) or not to_bank.strip():
+            return {"success": False, "message": "both bank accounts must be named"}
+        if from_bank == to_bank:
+            return {"success": False, "message": "cannot allocate an account to itself"}
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
+            return {"success": False, "message": "amount must be a positive whole number"}
+        if not isinstance(reason, str) or not reason.strip():
+            return {"success": False, "message": "a reason is required"}
+
+        def _work(cur: Any) -> Dict[str, Any]:
+            cur.execute(
+                "SELECT id, moniker, balance FROM bank.__account "
+                "WHERE moniker IN (%s, %s) ORDER BY id FOR UPDATE",
+                (from_bank, to_bank),
+            )
+            rows = {r["moniker"]: r for r in cur.fetchall()}
+            if from_bank not in rows:
+                return {"success": False, "message": f"no bank account named {from_bank}"}
+            if to_bank not in rows:
+                return {"success": False, "message": f"no bank account named {to_bank}"}
+            src, dst = rows[from_bank], rows[to_bank]
+            if int(src["balance"]) < amount:
+                return {"success": False, "message": "insufficient funds"}
+
+            cur.execute(
+                "UPDATE bank.__account SET balance = balance - %s WHERE id = %s RETURNING balance",
+                (amount, src["id"]),
+            )
+            from_new = int(cur.fetchone()["balance"])
+            cur.execute(
+                "UPDATE bank.__account SET balance = balance + %s WHERE id = %s RETURNING balance",
+                (amount, dst["id"]),
+            )
+            to_new = int(cur.fetchone()["balance"])
+            cur.execute(
+                """INSERT INTO bank.__transaction
+                   (accountid, amount, transactiontype, description, membermoniker)
+                   VALUES (%s, %s, 'allocate_out', %s, %s), (%s, %s, 'allocate_in', %s, %s)""",
+                (
+                    src["id"], amount, f"allocate to {to_bank}: {reason}", from_bank,
+                    dst["id"], amount, f"allocate from {from_bank}: {reason}", to_bank,
+                ),
+            )
+            return {"success": True, "message": f"Allocated {amount} from {from_bank} to {to_bank}",
+                    "from_new_balance": from_new, "to_new_balance": to_new}
+
+        with database.connect(self.args) as conn:
+            with database.cursor(conn) as cur:
+                outcome = _work(cur)
+            if outcome.get("success"):
+                conn.commit()
+            else:
+                conn.rollback()
+        if outcome.get("success"):
+            logentry(
+                reason,
+                module="bank",
+                action="allocate",
+                moniker=from_bank,
+                amount=amount,
+                to=to_bank,
+            )
+        return outcome
+
     def exchange(
         self,
         moniker: str,
