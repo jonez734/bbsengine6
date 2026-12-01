@@ -70,7 +70,7 @@ def get_current_role() -> str | None:
 # Example: database.cursor(conn=conn) not database.cursor(**kwargs) or database.cursor(conn)
 
 
-def convert_for_jsonb(v: Any, *, wrap: bool = True) -> Any:
+def convert_for_jsonb(v: Any, *, label: str = "NEEDINFO", wrap: bool = True) -> Any:
     """Recursively convert values for safe JSONB encoding.
 
     Wraps Python objects in psycopg3 Jsonb/Json types for database storage.
@@ -106,10 +106,10 @@ def convert_for_jsonb(v: Any, *, wrap: bool = True) -> Any:
     if isinstance(v, datetime.datetime):
         return v.isoformat()
     if isinstance(v, dict):
-        inner = {k: convert_for_jsonb(val, wrap=False) for k, val in v.items()}
+        inner = {k: convert_for_jsonb(val, label=label, wrap=False) for k, val in v.items()}
         return Jsonb(inner) if wrap else inner
     if isinstance(v, (list, tuple)):
-        inner = [convert_for_jsonb(item, wrap=False) for item in v]
+        inner = [convert_for_jsonb(item, label=label, wrap=False) for item in v]
         return Jsonb(inner) if wrap else inner
     if v is not None and not isinstance(v, (str, int, float, bool)):
         return str(v)
