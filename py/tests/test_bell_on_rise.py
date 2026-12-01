@@ -59,13 +59,14 @@ class TestEmitRequiresARise(unittest.TestCase):
         g._bell_baseline = g.BellBaseline()
         g._bell_window = g.BellWindow(0.0)  # window off: only the rise rule can suppress
 
-    def test_emit_for_a_moniker_rings_on_rise_only(self):
+    def test_emit_for_a_moniker_never_rings_the_bell(self):
+        """New unread mail is shown in the bottombar as (*N), not by ringing the bell."""
         from unittest.mock import patch
         with patch.object(g, "echo") as echo:
-            self.assertTrue(g._emit_bell_for(g._bell_baseline, "alice", 1))
             self.assertFalse(g._emit_bell_for(g._bell_baseline, "alice", 1))
-            self.assertTrue(g._emit_bell_for(g._bell_baseline, "alice", 2))
-        self.assertEqual(echo.call_count, 2)
+            self.assertFalse(g._emit_bell_for(g._bell_baseline, "alice", 1))
+            self.assertFalse(g._emit_bell_for(g._bell_baseline, "alice", 2))
+        self.assertEqual(echo.call_count, 0)
 
 
 if __name__ == "__main__":
@@ -108,7 +109,7 @@ class TestSteadyUnreadDoesNotRingEveryPoll(unittest.TestCase):
         except OSError:
             pass
 
-    def test_steady_unread_count_rings_once_across_several_polls(self):
+    def test_steady_unread_count_never_rings_across_several_polls(self):
         rings = []
         real = g._emit_bell_for
 
@@ -131,4 +132,4 @@ class TestSteadyUnreadDoesNotRingEveryPoll(unittest.TestCase):
             w.start()
             self.assertEqual(g.getch_str(timeout=5.0), "k")
             w.join(timeout=5)
-        self.assertEqual(rings, [1], f"steady unread count must ring once, got {rings}")
+        self.assertEqual(rings, [], f"unread mail must never ring the bell, got {rings}")

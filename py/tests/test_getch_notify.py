@@ -129,8 +129,8 @@ class TestBellOnWake(unittest.TestCase):
         except OSError:
             pass
 
-    def test_burst_in_window_rings_once(self):
-        """Three changes inside one window must ring once, not three times."""
+    def test_burst_of_unread_changes_never_rings(self):
+        """Three changes in a burst ring nothing: unread mail is shown as (*N) in the bottombar."""
         g._bell_window = g.BellWindow(5.0)
         g._bell_baseline = g.BellBaseline()
         rings = []
@@ -158,7 +158,7 @@ class TestBellOnWake(unittest.TestCase):
             _writer.start()
             self.assertEqual(g.getch_str(timeout=GETCH_TEST_TIMEOUT), "k")
             _writer.join(timeout=5)
-        self.assertEqual(len(rings), 1)
+        self.assertEqual(len(rings), 0)
 
     def test_db_fallback_polls_without_push(self):
         with patch.object(g, "_push_subscribed", return_value=False), \

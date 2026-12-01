@@ -571,17 +571,13 @@ _bell_baseline = BellBaseline()
 
 
 def _emit_bell_for(baseline: "BellBaseline", moniker: str, count: int) -> bool:
-    """Ring once when the count rises for this moniker, and only inside a free bell window.
+    """New unread mail no longer rings the bell. The bottombar shows it as "(*N)" instead.
 
-    The baseline is updated on every call, so a drop resets it even when no bell rings.
+    The baseline is still updated on every call, so the count the bottombar reads stays consistent. The bell
+    window and baseline classes are kept (their own tests cover them); this function emits nothing.
     """
-    rose = baseline.should_ring(moniker, count)
-    if not rose:
-        return False
-    if not _bell_window.should_ring():
-        return False
-    echo("{bel}", end="", flush=True)
-    return True
+    baseline.should_ring(moniker, count)
+    return False
 
 
 
