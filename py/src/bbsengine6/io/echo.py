@@ -1065,7 +1065,7 @@ def _handle_command(token, **kwargs):  # palette=None, vars=None):
         yield from _handle_var(token)
         return
 
-    if cmd.lstrip("/") in ANSI_ATTRS:
+    if cmd.lstrip("/") in ANSI_ATTRS or cmd in _ATTR_CLOSE_ALIASES:
         yield from _handle_attr(token)
         return
 
@@ -1224,7 +1224,12 @@ ANSI_ATTRS = {
     "strike": Attr(start=f"{CSI}9m", end=f"{CSI}29m"),
     "code": Attr(start=f"{CSI}7m", end=f"{CSI}27m"),  # inverse
     "inverse": Attr(start=f"{CSI}7m", end=f"{CSI}27m"),  # inverse
+    # {rvon} opens inverse; {rvoff} closes it (it is the closing form of rvon, see _ATTR_CLOSE_ALIASES).
+    "rvon": Attr(start=f"{CSI}7m", end=f"{CSI}27m"),
 }
+
+# Closing forms that are not spelled "/name": {rvoff} closes the attribute named by the value.
+_ATTR_CLOSE_ALIASES = {"rvoff": "rvon"}
 
 ## ATTR_RE = re.compile(r"(/?\w+)")
 
@@ -1237,11 +1242,17 @@ def _handle_attr(token: Token):
 
     ##    print(f"_handle_attr.100: {token.kind=} {token.value=}")
 
-    name = token.value.lstrip("/")
+    if token.value in _ATTR_CLOSE_ALIASES:
+        # {rvoff}: a closing alias. Treat it as {/rvon}.
+        name = _ATTR_CLOSE_ALIASES[token.value]
+        closing = True
+    else:
+        name = token.value.lstrip("/")
+        closing = token.value.startswith("/")
     attr = ANSI_ATTRS.get(name)
 
     # closing {/bold}
-    if token.value.startswith("/"):
+    if closing:
         # closing attribute
         attr.state = False
         token.kind = "ATTR"
