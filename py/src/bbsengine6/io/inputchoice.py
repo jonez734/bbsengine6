@@ -13,9 +13,17 @@ def _choice_origin(prompt: str, width: int):
 
 
 def _redraw_prompt(prompt: str, origin) -> None:
-    """Draw the prompt again, starting at the origin the answer belongs to."""
-    if origin is not None:
-        echo(f"{{curpos:{origin[0]},{max(1, origin[1] - rendered_length(prompt))}}}", end="", flush=True)
+    """Draw the prompt again on a fresh line after the output that came before it.
+
+    The stored origin is from before the help or F2 output ran. That output can scroll the screen or end on a new
+    line, so the old row is stale. Start from where the cursor is now: the prompt goes on its own line, at column 1,
+    and the answer origin is re-read from that point.
+    """
+    from .common import get_terminal_state
+
+    st = get_terminal_state()
+    if st.cursor_col != 0 and st.cursor_col != 1:
+        echo("", flush=True)
     echo(prompt, end="", flush=True)
 
 
