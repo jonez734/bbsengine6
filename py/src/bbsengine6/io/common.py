@@ -603,6 +603,9 @@ class TerminalState:
     decdwl: bool = False
     indent: int = 0
     indent_char: str = DEFAULT_INDENT_CHAR
+    #: The last row of the scroll region (DECSTBM bottom), or None when no region is set. Text stays at or above
+    #: this row; the bottombar sits below it. Set by bottombar.init(); echo() clamps the tracked row to it.
+    scroll_bottom: Optional[int] = None
     #: The SGR colour and attributes in effect at the cursor (see sgr_state). Saved and restored
     #: with the cursor, so {decrc} puts the terminal back in the colour that was active at {decsc}.
     sgr: Any = None

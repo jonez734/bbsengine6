@@ -433,6 +433,11 @@ def init(args: Any = None, topmargin: int = 1, bottommargin: int = 1) -> None:
     echo("{savecursor}", end="")
     echo("{decstbm:%s,%s}" % (topmargin, h), end="")
     echo("{restorecursor}", flush=True, end="")
+    # Text must stay inside the region. echo() clamps the tracked row to this bottom, so a prompt drawn after
+    # output never lands on the bar.
+    from .io.common import _get_terminal_state
+
+    _get_terminal_state().scroll_bottom = h
     _initialized = True
 
 
@@ -470,6 +475,9 @@ def shutdown() -> None:
     if not _initialized:
         return
     _initialized = False
+    from .io.common import _get_terminal_state
+
+    _get_terminal_state().scroll_bottom = None
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return
     try:

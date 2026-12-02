@@ -1422,7 +1422,14 @@ def echo(
         if end == "\n":
             with _terminal_state_lock:
                 _terminal_state.cursor_col = 0
-                _terminal_state.cursor_row += 1
+                # On the bottom row of the scroll region a newline scrolls that region and the cursor stays on
+                # its last row. The bottombar sits below the region, so the bottom is scroll_bottom, not the
+                # screen height. Without a region the screen height is the bottom.
+                bottom = _terminal_state.scroll_bottom
+                if bottom is None:
+                    bottom = terminal.lines()
+                if not bottom or _terminal_state.cursor_row < bottom:
+                    _terminal_state.cursor_row += 1
 
     if level is not None:
         return logentry(original_text, level=level)
