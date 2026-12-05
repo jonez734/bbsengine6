@@ -18,6 +18,25 @@ DEFAULT_REPLY_MAX_LENGTH: int = 1024
 
 _handlers: Dict[str, Callable[..., Any]] = {}
 
+DEFAULT_CONFIG_PATH = "bbsengine6.json"
+
+
+def reply_max_length(path=None) -> int:
+    """The reply length cap from the config key ``message.reply_max_length`` (default 1024, floored at 1).
+
+    A missing file, a missing key, or a non-numeric value all give the default.
+    """
+    from pathlib import Path
+
+    from bbsengine6.config import get_section, load_json_file
+
+    section = get_section(load_json_file(Path(path or DEFAULT_CONFIG_PATH)), "message")
+    try:
+        value = int(section.get("reply_max_length", DEFAULT_REPLY_MAX_LENGTH))
+    except (TypeError, ValueError):
+        return DEFAULT_REPLY_MAX_LENGTH
+    return max(value, 1)
+
 
 def register_reply_handler(name: str, fn: Callable[..., Any]) -> None:
     """Register ``fn`` under ``name``. The owning game does this at startup.
@@ -94,7 +113,7 @@ def _now_utc():
     return _dt.datetime.now(_dt.timezone.utc)
 
 
-def reply_to(conn, message_id: int, moniker: str, text: str, *, args=None, max_length: int = DEFAULT_REPLY_MAX_LENGTH) -> Dict[str, Any]:
+def reply_to(conn, message_id: int, moniker: str, text: str, *, args=None, max_length: Optional[int] = None) -> Dict[str, Any]:
     """Store ``moniker``'s reply to message ``message_id``, then call its handler.
 
     Refusals (nothing is stored) carry a ``code``: ``no_such_message``, ``no_reply_expected``, ``not_recipient``,
@@ -103,6 +122,8 @@ def reply_to(conn, message_id: int, moniker: str, text: str, *, args=None, max_l
     free text) and ``body`` (the trimmed text).
     """
     body = (text or "").strip()
+    if max_length is None:
+        max_length = reply_max_length()
 
     parent = conn.execute(
         "select id, channel, reply_required, reply_once, reply_options, reply_handler, reply_free_text, reply_expires "
