@@ -1,6 +1,15 @@
 # Message replies (threaded, flagged, handler-routed)
 
-Status: planned. Nothing here is built yet.
+Status: planned. Not built. Depends on nothing else here; the command-class filter (`command-classes.md`) is built and
+is used for plain-text fallbacks.
+
+## Next steps
+
+1. `sql/migrate_message_reply.sql` and the fresh-install columns in `sql/message.sql`.
+2. `message/reply.py`: registry, `Reply`, `send` extension, `reply_to`, `thread`.
+3. `message.show(message)` for terminal games (sets prefixed variables, echoes the template, clears them).
+4. Tests as listed below. Build order follows the steps at the end of this file.
+
 
 ## Goal
 
