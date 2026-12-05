@@ -32,6 +32,18 @@
 from __future__ import annotations
 
 from bbsengine6.message.lib import *  # noqa: F401,F403
+from bbsengine6.message.reply import (  # noqa: F401
+    Reply,
+    register_reply_handler,
+    get_reply_handler,
+    reply_to,
+    thread,
+    pending_for,
+    send_reply_request,
+    match_choice,
+    reply_max_length,
+)
+from bbsengine6.message.display import show  # noqa: F401
 from bbsengine6.message.lib import (  # noqa: F401
     _coerce_urgency,
     _db_from_args,
@@ -165,6 +177,8 @@ def access(args: argparse.Namespace, op: str, /, **kwargs: Any) -> bool:
       "list_pending" -- read the pending message queue for a moniker
       "send"         -- send a message; the sender must be the session member
                         (a sysop may send as anyone)
+      "reply"        -- reply to a message; the replier must be the session member
+                        (a sysop may reply as anyone)
 
     Required kwargs (both optional, both default to "deny"):
       session : bed.api.session.SessionState (or any object with
@@ -201,7 +215,8 @@ def access(args: argparse.Namespace, op: str, /, **kwargs: Any) -> bool:
             return True
         return _moniker_eq(getattr(session, "moniker", None), target)
 
-    if op == "send":
+    if op in ("send", "reply"):
+        # A reply is sent as the replier, so it follows the same rule as a send: the sender must be the session member.
         sender = (message.get("sender") or "").strip()
         if not sender:
             return False
