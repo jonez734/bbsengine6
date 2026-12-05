@@ -1649,6 +1649,26 @@ def load_sql(args, resource_name: str, *, package: Optional[str] = None) -> str:
     return files(resolved_package).joinpath(resource_name).read_text(encoding="utf-8")
 
 
+def load_template(package: str, *parts: str) -> str:
+    """
+    Read a template shipped as package data and return its text.
+
+    ``parts`` is the path inside the package, as segments or one slash-separated string:
+    ``load_template("bbsengine6", "skin", "tmpl", "folder.tmpl")`` or ``load_template("bbsengine6", "skin/tmpl/folder.tmpl")``.
+    The path is resolved from the package directory found by ``module.files``, so a template works from a source tree
+    and from an installed wheel. Raises FileNotFoundError, naming the file, when it is missing.
+    """
+    from . import module
+
+    segments = [seg for part in parts for seg in str(part).split("/") if seg]
+    if not segments:
+        raise ValueError("load_template needs a file name")
+    candidate = module.files(package).joinpath(*segments)
+    if not candidate.is_file():
+        raise FileNotFoundError(f"template {'/'.join(segments)!r} not found in package {package!r}")
+    return candidate.read_text(encoding="utf-8")
+
+
 def serialize_datetimes(data: dict) -> dict:
     """Convert datetime values to ISO format strings in a nested dictionary.
 
