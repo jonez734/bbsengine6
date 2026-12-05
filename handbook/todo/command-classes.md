@@ -38,9 +38,11 @@ debugging) and for any client that cannot render terminal codes.
 - `Token` gains `span`, the `(start, end)` of the source text the token came from. `tokenize` stamps it on every token,
   through `_with_span`. The field defaults to None, so existing callers and the 19 `Token(...)` construction sites are
   unaffected.
-- `strip` builds its output from source spans, not by joining token text. Joining token text loses characters: the
-  tokenizer's whitespace handling does not reproduce a run of spaces (`a   b` comes back as `a b`), so spans are the
-  only faithful source of text.
+- `strip` builds its output from source spans, not by joining token text. A run of whitespace is one `WHITESPACE`
+  token with `value` set to the character and `repeat` set to the run length (`a   b` gives `value=" "`, `repeat=3`,
+  and a span covering all three spaces). Joining the token `text` does not reproduce the run: `_handle_whitespace`
+  emits one token per run, and its `text` is one character, so joining token text returns one space. Spans carry the
+  true length, so `strip` copies the source exactly.
 - Attribute tokens are `ATTR` and colour-reset tokens are `COLOR`; `strip` classes them directly. Named colours arrive
   as `COMMAND` tokens and are classed by name.
 - `ACS_CHAR` is ACS.

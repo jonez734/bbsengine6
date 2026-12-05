@@ -93,3 +93,13 @@ def test_the_default_plain_text_set_is_colour_attr_cursor_screen_acs():
 @pytest.mark.parametrize("name", ["red", "green", "white"])
 def test_named_colours_are_colour(name):
     assert f.command_class(name) == f.COLOUR
+
+
+def test_a_run_of_spaces_is_one_whitespace_token_with_its_repeat():
+    import importlib
+
+    echo = importlib.import_module("bbsengine6.io.echo")
+    toks = [t for t in echo.tokenize("a   b") if t.kind == "WHITESPACE"]
+    assert len(toks) == 1
+    assert toks[0].repeat == 3
+    assert f.strip("a   b", f.ALL_CLASSES) == "a   b"
