@@ -243,6 +243,15 @@ command_aliases = {}
 # ----------------------------
 # Tokenizer
 # ----------------------------
+def _with_span(tokens, start: int, end: int):
+    """Stamp the source span (start, end) on each token a tokenizer branch produced, so callers can map a token back to
+    the exact characters it came from."""
+    for token in tokens:
+        if getattr(token, "span", None) is None:
+            token.span = (start, end)
+        yield token
+
+
 def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
     """Yields Token(kind, value, args, kwargs, raw)"""
 
@@ -257,6 +266,7 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
 
     pos = 0
     while pos < len(text):
+        _start = pos
         # Whitespace
         m = _whitespace_re.match(text, pos)
         if m:
@@ -268,7 +278,8 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
                 text=None,  # to be filled by handler
                 raw=m.group(0),
             )
-            yield from _handle_whitespace(token)
+            # _whitespace_re.match(text, pos) is an absolute match, so m.end() is already the absolute end.
+            yield from _with_span(_handle_whitespace(token), _start, m.end())
             pos = m.end()
             continue
 
@@ -278,7 +289,7 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
             raw = m.group(0)
             name = "literalopen" if raw == "{{" else "literalclose"
             tok = Token(kind="COMMAND", value=name, args=(), kwargs={}, raw=raw)
-            yield from _handle_command(tok)
+            yield from _with_span(_handle_command(tok), _start, _start + m.end())
             pos += m.end()
             continue
 
@@ -296,7 +307,7 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
                 kwargs=kwargs,
                 raw=m.group(0),
             )
-            yield from _handle_command(tok)
+            yield from _with_span(_handle_command(tok), _start, _start + m.end())
             pos += m.end()
             continue
 
@@ -304,7 +315,7 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
         if m:
             name = m.group("name").lower()
             token = Token(kind="EMOJI", value=name, raw=m.group(0))
-            yield from _handle_emoji(token)
+            yield from _with_span(_handle_emoji(token), _start, _start + m.end())
             pos += m.end()
             continue
 
@@ -315,12 +326,12 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
             end = pos + 1
             while end < len(text) and not text[end].isspace() and text[end] != "{":
                 end += 1
-            yield Token("WORD", text[pos:end], [], {}, text[pos:end])
+            yield Token("WORD", text[pos:end], [], {}, text[pos:end], span=(_start, end))
             pos = end
             continue
 
         run = text[pos:]
-        yield Token("UNKNOWN", value=run, text=run)
+        yield Token("UNKNOWN", value=run, text=run, span=(_start, len(text)))
         pos += len(text[pos:])
 
 

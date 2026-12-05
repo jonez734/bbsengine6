@@ -31,6 +31,7 @@ class Token:
     text: str = field(default="")  # {f6:3} -> \n*3, {home} -> \033[H, etc
     repeat: int = 1
     raw: Optional[str] = None  # raw input that generated this token
+    span: Optional[tuple] = None  # (start, end) of raw in the tokenized input; set by tokenize()
 
     def __repr__(self):
         parts = [self.kind]
