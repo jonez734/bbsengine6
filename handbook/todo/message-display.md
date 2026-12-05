@@ -42,3 +42,17 @@ frontend only draws segments.
 ## Open
 
 - Whether `render` should also carry the raw `template_vars` for clients that prefer to render themselves.
+
+## Message template files (decided)
+
+- Message templates are files, not inline strings, so wording and markup can change without code changes.
+- Location: `py/src/bbsengine6/skin/tmpl/` holds bbsengine6's own message templates. The web sites use `skin/tmpl/`,
+  so the name matches. The directory name is deliberately the same as the web's; see `smarty-template-layout.md` for
+  why the engine's Smarty templates are moving elsewhere.
+- Extension `.tmpl`. These are **not Smarty**: they hold io echo markup (`{var:...}`, colour and attribute commands,
+  `{f6}`), so a message template is rendered by `io.echo`, not by Smarty. The shared extension is a known overlap
+  and is accepted for consistency with the web.
+- One file per notice type or outcome. Loaded with `importlib.resources`, so they work from source and from an
+  installed wheel. Package data lists `skin/tmpl/*.tmpl`.
+- A stored message keeps the text it was sent with. Editing a file changes new notices only.
+- Tests: each file loads; a missing name raises a clear error; the wheel contains the files.
