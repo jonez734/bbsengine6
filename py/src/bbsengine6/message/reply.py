@@ -72,25 +72,54 @@ class Reply:
     expires: Any = None
 
 
-def match_choice(text: Optional[str], options: Sequence[Tuple[str, str, Sequence[str]]]) -> Optional[str]:
-    """The option key a reply matches, or None when it matches no option (then the reply is free text).
+_WORD_RE = None
 
-    The trimmed text is compared, case-insensitively, to each option's key first, then to its aliases. A match returns
-    the option's key, so ``"y"`` with alias ``y`` on key ``yes`` returns ``"yes"``.
+
+def _first_word(text: str) -> str:
+    """The leading run of letters and digits of the trimmed text. ``Y, start`` gives ``Y``; ``yesterday`` gives itself."""
+    import re
+
+    global _WORD_RE
+    if _WORD_RE is None:
+        _WORD_RE = re.compile(r"[A-Za-z0-9]+")
+    m = _WORD_RE.match(text.strip())
+    return m.group(0).lower() if m else ""
+
+
+def match_choice(text: Optional[str], options: Sequence[Tuple[str, str, Sequence[str]]]) -> Tuple[Optional[str], str]:
+    """Match the first word of a reply to an option. Returns ``(key, reason)``.
+
+    Rules, applied to the first word only (case-insensitive):
+    1. An exact key or alias wins (``c`` is an alias of ``confirm``, so it matches ``confirm`` even though ``cancel``
+       starts with ``c``).
+    2. Otherwise the word is a prefix of exactly one key or alias: that option wins (``ye`` gives ``yes``).
+    3. A word that is a prefix of several options is ``ambiguous``.
+    4. Anything else, including a word longer than every key (``yesterday``), is ``no_match``.
+
+    ``reason`` is ``matched``, ``ambiguous`` or ``no_match``. A key later in the text never matches.
     """
     if text is None:
-        return None
-    needle = text.strip().lower()
-    if not needle:
-        return None
+        return None, "no_match"
+    word = _first_word(text)
+    if not word:
+        return None, "no_match"
+
+    candidates = []  # (key, token) for every key and alias
     for key, _label, aliases in options:
-        if needle == str(key).strip().lower():
-            return key
-    for key, _label, aliases in options:
+        candidates.append((key, str(key).strip().lower()))
         for alias in aliases or ():
-            if needle == str(alias).strip().lower():
-                return key
-    return None
+            candidates.append((key, str(alias).strip().lower()))
+
+    for key, token in candidates:
+        if word == token:
+            return key, "matched"
+
+    prefixed = {key for key, token in candidates if token.startswith(word)}
+    if len(prefixed) == 1:
+        return prefixed.pop(), "matched"
+    if len(prefixed) > 1:
+        return None, "ambiguous"
+    return None, "no_match"
 
 
 def check_length(text: str, max_length: int = DEFAULT_REPLY_MAX_LENGTH) -> Optional[str]:
@@ -151,9 +180,9 @@ def reply_to(conn, message_id: int, moniker: str, text: str, *, args=None, max_l
         return {"ok": False, "code": too_long}
 
     options = [(o["key"], o.get("label", ""), o.get("aliases", [])) for o in (options_json or [])]
-    choice = match_choice(body, options)
+    choice, reason = match_choice(body, options)
     if choice is None and not free_text:
-        return {"ok": False, "code": "invalid_choice"}
+        return {"ok": False, "code": "invalid_choice", "reason": reason}
 
     once_key = f"{message_id}:{moniker}" if once else None
     if once_key is not None:
@@ -164,14 +193,14 @@ def reply_to(conn, message_id: int, moniker: str, text: str, *, args=None, max_l
     row = conn.execute(
         "insert into engine.__message (channel, sender_moniker, content, source, parentmessageid, data, reply_once_key) "
         "values (%s, %s, %s, 'member', %s, %s::jsonb, %s) returning id",
-        (channel, moniker, body, pid, _json({"choice": choice}), once_key),
+        (channel, moniker, body, pid, _json({"choice": choice, "reason": reason}), once_key),
     ).fetchone()
     reply_id = row[0]
 
     handler = get_reply_handler(handler_name)
     if handler is not None:
-        handler(args, {"id": message_id}, moniker, choice, body)
-    return {"ok": True, "message_id": reply_id, "choice": choice, "body": body}
+        handler(args, {"id": message_id}, moniker, choice, body, reason)
+    return {"ok": True, "message_id": reply_id, "choice": choice, "reason": reason, "body": body}
 
 
 def _json(value):

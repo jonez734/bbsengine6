@@ -36,30 +36,63 @@ def test_an_unknown_handler_name_is_none():
     assert R.get_reply_handler("no.such.handler") is None
 
 
-def test_option_matches_by_key():
-    opts = [("yes", "Hold", ["y"]), ("no", "Fight", ["n"])]
-    assert R.match_choice("yes", opts) == "yes"
+YN = [("yes", "Hold", ["y"]), ("no", "Fight", ["n"])]
+CONFIRM = [("confirm", "Confirm", ["c"]), ("cancel", "Cancel", ["ca"])]
+RESCHED = [("reschedule", "Reschedule", []), ("reply", "Reply", [])]
 
 
-def test_option_matches_by_alias_and_maps_to_the_key():
-    opts = [("yes", "Hold", ["y"]), ("no", "Fight", ["n"])]
-    assert R.match_choice("y", opts) == "yes"
-    assert R.match_choice("N", opts) == "no"
+def test_an_exact_key_matches():
+    assert R.match_choice("yes", YN) == ("yes", "matched")
 
 
-def test_matching_is_case_and_whitespace_insensitive():
-    opts = [("yes", "Hold", ["y"])]
-    assert R.match_choice("  Yes  ", opts) == "yes"
-    assert R.match_choice(" Y ", opts) == "yes"
+def test_an_exact_alias_maps_to_the_key():
+    assert R.match_choice("y", YN) == ("yes", "matched")
+    assert R.match_choice("N", YN) == ("no", "matched")
 
 
-def test_no_match_is_none_so_the_text_is_free_text():
-    opts = [("yes", "Hold", ["y"]), ("no", "Fight", ["n"])]
-    assert R.match_choice("reschedule, call 555-0100", opts) is None
+def test_a_unique_prefix_of_a_key_matches():
+    assert R.match_choice("ye", YN) == ("yes", "matched")
+    assert R.match_choice("co", CONFIRM) == ("confirm", "matched")
+
+
+def test_only_the_first_word_is_matched():
+    assert R.match_choice("Y, start the battle", YN) == ("yes", "matched")
+    assert R.match_choice("No, not today", YN) == ("no", "matched")
+
+
+def test_an_exact_alias_wins_over_a_prefix_of_another_option():
+    # "c" is an alias of confirm and a prefix of cancel: the exact alias wins.
+    assert R.match_choice("c", CONFIRM) == ("confirm", "matched")
+
+
+def test_an_exact_alias_for_the_other_option_also_wins():
+    assert R.match_choice("ca", CONFIRM) == ("cancel", "matched")
+
+
+def test_a_word_that_prefixes_several_options_is_ambiguous():
+    assert R.match_choice("re", RESCHED) == (None, "ambiguous")
+
+
+def test_a_word_that_is_longer_than_the_key_is_no_match():
+    # "yesterday" is not a prefix of "yes": it is longer than the key.
+    assert R.match_choice("yesterday", YN) == (None, "no_match")
+
+
+def test_an_unknown_word_is_no_match():
+    assert R.match_choice("maybe", YN) == (None, "no_match")
+
+
+def test_a_key_appearing_later_in_the_text_does_not_match():
+    assert R.match_choice("maybe later, yes", YN) == (None, "no_match")
+
+
+def test_a_key_with_more_text_still_matches_on_the_first_word():
+    # The key wins even when the rest of the text sounds like something else (the handler sees the full text).
+    assert R.match_choice("Y, but reschedule", YN) == ("yes", "matched")
 
 
 def test_an_empty_reply_matches_nothing():
-    assert R.match_choice("   ", [("yes", "Hold", [])]) is None
+    assert R.match_choice("   ", [("yes", "Hold", [])]) == (None, "no_match")
 
 
 def test_a_reply_at_the_cap_is_allowed():

@@ -161,11 +161,11 @@ def test_send_refuses_a_group_when_to_one_is_set_and_stores_nothing(conn):
 def test_the_handler_is_called_with_choice_and_body(conn):
     seen = {}
 
-    def handler(args, message, recipient, choice, body):
-        seen.update(recipient=recipient, choice=choice, body=body)
+    def handler(args, message, recipient, choice, body, reason):
+        seen.update(recipient=recipient, choice=choice, body=body, reason=reason)
 
     R.register_reply_handler("test.handler.called", handler)
     p = _parent(conn, "rp_sender13", "rp_target13")
     conn.execute("update engine.__message set reply_handler = 'test.handler.called' where id = %s", (p,))
     R.reply_to(conn, p, "rp_target13", "y")
-    assert seen == {"recipient": "rp_target13", "choice": "yes", "body": "y"}
+    assert seen == {"recipient": "rp_target13", "choice": "yes", "body": "y", "reason": "matched"}
