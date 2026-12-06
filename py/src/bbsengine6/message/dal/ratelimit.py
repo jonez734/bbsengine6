@@ -6,8 +6,32 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Tuple
+
+# A type's window, in seconds, when it has none set. The original limit was per hour.
+DEFAULT_WINDOW_SECONDS = 3600
+
+
+def bucket_start(now: datetime, window_seconds: int) -> datetime:
+    """The start of the window that ``now`` falls in. A window is at least one second.
+
+    Windows are aligned to the start of the period: an hour truncates to the hour, a minute to the minute. Anything
+    shorter than a minute (or a non-positive value) truncates to the second.
+    """
+    window = max(int(window_seconds or 0), 1)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    elapsed = int((now - midnight).total_seconds())
+    return midnight + timedelta(seconds=(elapsed // window) * window)
+
+
+def _window_for(cur, message_type: str) -> int:
+    cur.execute(
+        "SELECT rate_limit_window_seconds FROM engine.__message_type WHERE type_name = %s",
+        (message_type,),
+    )
+    row = cur.fetchone()
+    return int(row[0]) if row and row[0] else DEFAULT_WINDOW_SECONDS
 
 
 def check(args: Any, sender_moniker: str, message_type: str) -> Tuple[bool, int]:
@@ -33,7 +57,7 @@ def check(args: Any, sender_moniker: str, message_type: str) -> Tuple[bool, int]
             return True, 999
 
         rate_limit = row[0]
-        hour_bucket = datetime.now().replace(minute=0, second=0, microsecond=0)
+        hour_bucket = bucket_start(datetime.now(), _window_for(cur, message_type))
 
         cur.execute(
             """
@@ -55,7 +79,7 @@ def record(args: Any, sender_moniker: str, message_type: str) -> None:
     from bbsengine6.message.dal._pool import _connect_ctx
 
     with _connect_ctx(args, pool=None) as conn, conn.cursor() as cur:
-        hour_bucket = datetime.now().replace(minute=0, second=0, microsecond=0)
+        hour_bucket = bucket_start(datetime.now(), _window_for(cur, message_type))
 
         cur.execute(
             """
@@ -92,7 +116,7 @@ def try_reserve(args: Any, sender_moniker: str, message_type: str) -> Tuple[bool
             conn.commit()
             return True, 999
         rate_limit = row[0]
-        hour_bucket = datetime.now().replace(minute=0, second=0, microsecond=0)
+        hour_bucket = bucket_start(datetime.now(), _window_for(cur, message_type))
 
         cur.execute(
             """
@@ -120,8 +144,9 @@ def release(args: Any, sender_moniker: str, message_type: str) -> None:
     """Give back a reserved slot (used when the insert after reserve fails)."""
     from bbsengine6.message.dal._pool import _connect_ctx
 
-    hour_bucket = datetime.now().replace(minute=0, second=0, microsecond=0)
     with _connect_ctx(args, pool=None) as conn, conn.cursor() as cur:
+        # The same window as the reserve this undoes, so the release lands in the same bucket.
+        hour_bucket = bucket_start(datetime.now(), _window_for(cur, message_type))
         cur.execute(
             """
                 UPDATE engine.__message_rate_limit

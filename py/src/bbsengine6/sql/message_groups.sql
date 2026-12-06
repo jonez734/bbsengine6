@@ -48,7 +48,8 @@ create table engine.__message_type (
     "id" bigserial unique not null primary key,
     "type_name" text not null unique,
     "description" text,
-    "rate_limit_per_hour" integer default 0,  -- 0 = unlimited
+    "rate_limit_per_hour" integer default 0,  -- 0 = unlimited (the count per window)
+    "rate_limit_window_seconds" integer not null default 3600,  -- the window the count applies to; an hour by default
     "requires_approval" boolean default false,
     "datemodified" timestamptz default now()
 );
