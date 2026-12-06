@@ -52,7 +52,8 @@ begin
         'urgency', msg_urgency,
         'datestamp', coalesce(NEW.datedelivered, now()),
         'reply_required', coalesce(msg_reply_required, false),
-        'reply_options', msg_reply_options
+        'reply_options', msg_reply_options,
+        'channel', (select channel from engine.__message where id = NEW.message_id)
     );
 
     perform pg_notify('engine_message_recipient', payload::text);
