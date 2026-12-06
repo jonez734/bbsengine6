@@ -20,25 +20,25 @@ def mutes(monkeypatch):
 
 
 def test_a_member_can_mute_their_own_channel(mutes):
-    assert svc.mutes.mute("ada", "empyre:global", acting="ada", args=None) == {"ok": True, "changed": True}
-    assert ("empyre:global", "ada") in mutes.rows
+    assert svc.mutes.mute("ada", "empyre:news", acting="ada", args=None) == {"ok": True, "changed": True}
+    assert ("empyre:news", "ada") in mutes.rows
 
 
 def test_muting_twice_is_a_no_op(mutes):
-    svc.mutes.mute("ada", "empyre:global", acting="ada", args=None)
-    assert svc.mutes.mute("ada", "empyre:global", acting="ada", args=None) == {"ok": True, "changed": False}
+    svc.mutes.mute("ada", "empyre:news", acting="ada", args=None)
+    assert svc.mutes.mute("ada", "empyre:news", acting="ada", args=None) == {"ok": True, "changed": False}
 
 
 def test_a_member_cannot_mute_for_another_member(mutes):
-    out = svc.mutes.mute("bob", "empyre:global", acting="ada", args=None)
+    out = svc.mutes.mute("bob", "empyre:news", acting="ada", args=None)
     assert out["ok"] is False and out["code"] == "forbidden"
-    assert ("empyre:global", "bob") not in mutes.rows
+    assert ("empyre:news", "bob") not in mutes.rows
 
 
 def test_unmute_restores_pushes(mutes):
-    svc.mutes.mute("ada", "empyre:global", acting="ada", args=None)
-    assert svc.mutes.unmute("ada", "empyre:global", acting="ada", args=None) == {"ok": True, "changed": True}
-    assert ("empyre:global", "ada") not in mutes.rows
+    svc.mutes.mute("ada", "empyre:news", acting="ada", args=None)
+    assert svc.mutes.unmute("ada", "empyre:news", acting="ada", args=None) == {"ok": True, "changed": True}
+    assert ("empyre:news", "ada") not in mutes.rows
 
 
 def test_mute_does_not_hide_a_message_from_pending_or_history():
