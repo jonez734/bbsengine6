@@ -15,6 +15,13 @@ import bbsengine6.services.channel as channel_module
 
 def test_channel_service_connections_keep_the_login_role():
     src = Path(channel_module.__file__).read_text(encoding="utf-8")
-    calls = re.findall(r"database\.connect\(([^)]*)\)", src)
+    # Read each call to its matching closing parenthesis, so nested calls such as kwargs.get("pool") are kept whole.
+    calls = []
+    for m in re.finditer(r"database\.connect\(", src):
+        depth, i = 1, m.end()
+        while depth and i < len(src):
+            depth += {"(": 1, ")": -1}.get(src[i], 0)
+            i += 1
+        calls.append(src[m.end():i - 1])
     assert calls, "expected database.connect calls in the channel service"
     assert all("set_role=False" in c for c in calls), f"connections without set_role=False: {calls}"
