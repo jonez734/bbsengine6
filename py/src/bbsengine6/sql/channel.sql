@@ -64,3 +64,21 @@ grant all on engine.__channel_id_seq to web, sysop, term;
 grant all on engine.__channel_announcer to web, sysop, term;
 grant all on engine.__channel_announcer_id_seq to web, sysop, term;
 grant select on engine.channel to web, term, sysop, member;
+
+-- Stored, opt-in channel subscriptions. A member is a subscriber only while a row exists for
+-- (channel_id, member). A subscription is changed by the member alone (enforced by the service).
+create table if not exists engine.__channel_subscriber (
+    "id" bigserial unique not null primary key,
+    "channel_id" bigint not null constraint fk_channel_subscriber_channel
+        references engine.__channel(id) on update cascade on delete cascade,
+    "moniker" citext not null constraint fk_channel_subscriber_moniker
+        references engine.__member(moniker) on update cascade on delete cascade,
+    "datesubscribed" timestamptz default now(),
+    unique(channel_id, moniker)
+);
+
+create index if not exists idx_engine_channel_subscriber_channel on engine.__channel_subscriber(channel_id);
+create index if not exists idx_engine_channel_subscriber_moniker on engine.__channel_subscriber(moniker);
+
+grant all on engine.__channel_subscriber to web, sysop, term;
+grant all on engine.__channel_subscriber_id_seq to web, sysop, term;

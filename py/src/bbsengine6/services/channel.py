@@ -459,3 +459,71 @@ class ChannelService:
             "allowed": False,
             "reason": "Channel is announce-only; sender is not an announcer",
         }
+
+
+class _Subscriptions:
+    """Stored, opt-in channel subscriptions (engine.__channel_subscriber).
+
+    A member changes only their own subscription: ``acting`` must be the member named by ``moniker``. Subscribing
+    twice and unsubscribing when not subscribed are no-ops reported as ``changed: False``. The storage helpers are
+    methods so tests can replace them without a database.
+    """
+
+    def subscribe(self, moniker: str, channel_name: str, acting: str, **kwargs) -> Dict[str, Any]:
+        if not acting or acting != moniker:
+            return {"ok": False, "code": "forbidden", "message": "you may only change your own subscriptions"}
+        if self._exists(channel_name, moniker, **kwargs):
+            return {"ok": True, "changed": False}
+        self._add(channel_name, moniker, **kwargs)
+        return {"ok": True, "changed": True}
+
+    def unsubscribe(self, moniker: str, channel_name: str, acting: str, **kwargs) -> Dict[str, Any]:
+        if not acting or acting != moniker:
+            return {"ok": False, "code": "forbidden", "message": "you may only change your own subscriptions"}
+        if not self._exists(channel_name, moniker, **kwargs):
+            return {"ok": True, "changed": False}
+        self._remove(channel_name, moniker, **kwargs)
+        return {"ok": True, "changed": True}
+
+    def subscribers(self, channel_name: str, **kwargs) -> List[str]:
+        """Monikers subscribed to a channel, oldest first."""
+        return self._list(channel_name, **kwargs)
+
+    # --- storage (database) ---
+
+    def _exists(self, channel_name: str, moniker: str, **kwargs) -> bool:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "select 1 from engine.__channel_subscriber s join engine.__channel c on c.id = s.channel_id "
+                "where c.name = %s and s.moniker = %s",
+                (channel_name, moniker),
+            )
+            return cur.fetchone() is not None
+
+    def _add(self, channel_name: str, moniker: str, **kwargs) -> None:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "insert into engine.__channel_subscriber (channel_id, moniker) "
+                "select id, %s from engine.__channel where name = %s on conflict do nothing",
+                (moniker, channel_name),
+            )
+
+    def _remove(self, channel_name: str, moniker: str, **kwargs) -> None:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "delete from engine.__channel_subscriber s using engine.__channel c "
+                "where c.id = s.channel_id and c.name = %s and s.moniker = %s",
+                (channel_name, moniker),
+            )
+
+    def _list(self, channel_name: str, **kwargs) -> List[str]:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "select s.moniker from engine.__channel_subscriber s join engine.__channel c on c.id = s.channel_id "
+                "where c.name = %s order by s.datesubscribed, s.id",
+                (channel_name,),
+            )
+            return [r[0] for r in cur.fetchall()]
+
+
+subscriptions = _Subscriptions()

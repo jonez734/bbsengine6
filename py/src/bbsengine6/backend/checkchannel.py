@@ -30,6 +30,7 @@ def access(args, op, **kwargs) -> bool:
 classlist = (
     ("engine.__channel", "channel.sql"),
     ("engine.__channel_announcer", "channel.sql"),
+    ("engine.__channel_subscriber", "channel.sql"),
 )
 
 
