@@ -1454,8 +1454,12 @@ def _pager_getch():
 
 
 def _pager_prompt(text: str) -> None:
-    """Show the pager prompt on the current line, without a newline."""
-    echo(text, end="", flush=True)
+    """Show the pager prompt on the current line, without a newline or word wrap.
+
+    echo() wraps to the terminal width by default. A wrapped prompt spans rows that the one-row erase
+    (_pager_erase) never clears, so the prompt is written unwrapped and must fit the line.
+    """
+    echo(text, end="", flush=True, wordwrap=False)
 
 
 def _pager_erase() -> None:
@@ -1463,7 +1467,8 @@ def _pager_erase() -> None:
     echo(f"\r{CSI}2K", end="", flush=True, raw=True)
 
 
-PAGER_PROMPT = "More? space=next page  enter=next line  q=quit  ?=help"
+# Fits a 40-column terminal, so it stays on one row. Keys: space = next page, enter = next line, q = quit, ? = help.
+PAGER_PROMPT = "More: sp=next enter=line q=quit ?=help"
 
 
 def echo_file(
