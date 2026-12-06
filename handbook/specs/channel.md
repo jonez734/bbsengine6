@@ -226,7 +226,8 @@ setting that flag without touching code.
 
 ## SQL schema
 
-`bbsengine6/sql/channel.sql`. Loaded by
+`bbsengine6/sql/channel.sql` (the stored subscription and mute tables are described under *Stored subscriptions and
+mute* in the permission model). Loaded by
 `bbsengine6.backend.checkchannel` as part of `stage_one`; idempotent
 on existing DBs (skipped via `classexists`).
 
@@ -326,9 +327,40 @@ The mutator-side gate (`_require_authority`):
 | `remove_announcer` | sysop OR `createdby` (new `actor_moniker` parameter — breaking change vs. legacy) |
 | `create_channel` | any authenticated caller (sysop-only enforcement not currently applied — future-work item) |
 
-Read-side (subscription) is open to any authenticated member; there
-is no read-side permission model. Channels are not encrypted and are
-visible to anyone who subscribes.
+Read-side (subscription) is open to any authenticated member on an open channel. A channel with
+`subscribe_restricted` set asks its registered subscribe authorities (`can_subscribe`): a sysop is always allowed,
+otherwise the first authority that returns a boolean decides, and with no answer the subscribe is denied. An
+application registers an authority to define who may subscribe (for example, empyre allows only its players on
+`empyre:global`). Channels are not encrypted and are visible to anyone who subscribes.
+
+### Stored subscriptions and mute
+
+Two tables hold per-member state. Both are changed only by the member concerned (`subscriptions` and `mutes` in
+`bbsengine6.services.channel`): a member cannot change another member's row, and repeat calls are no-ops reported as
+`changed: false`.
+
+```sql
+create table engine.__channel_subscriber (
+    "id"             bigserial unique not null primary key,
+    "channel_id"     bigint not null references engine.__channel(id) on delete cascade,
+    "moniker"        citext not null references engine.__member(moniker) on delete cascade,
+    "datesubscribed" timestamptz default now(),
+    unique(channel_id, moniker)
+);
+
+create table engine.channel_mute (
+    "id"         bigserial unique not null primary key,
+    "channel_id" bigint not null references engine.__channel(id) on delete cascade,
+    "moniker"    citext not null references engine.__member(moniker) on delete cascade,
+    "datemuted"  timestamptz default now(),
+    unique(channel_id, moniker)
+);
+```
+
+- **Subscription** is stored. It decides who a channel's messages are addressed to.
+- **Mute is push-only.** A muted channel gets no live push for that member. Its messages are still stored, listed as
+  pending, and shown in history. Mute never hides a message. The NOTIFY payload carries the channel so bed's push
+  can check the mute (`bed/api/message.py`, `should_push`). A failed mute lookup pushes rather than hiding.
 
 The sysop check uses `bbsengine6.member.lib.issysop`; see
 `handbook/specs/member.md`.
