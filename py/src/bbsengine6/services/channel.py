@@ -527,3 +527,56 @@ class _Subscriptions:
 
 
 subscriptions = _Subscriptions()
+
+
+class _Mutes:
+    """Push-only mute per member and channel (engine.channel_mute). A member changes only their own mute."""
+
+    def mute(self, moniker: str, channel_name: str, acting: str, **kwargs) -> Dict[str, Any]:
+        if not acting or acting != moniker:
+            return {"ok": False, "code": "forbidden", "message": "you may only change your own mutes"}
+        if self._exists(channel_name, moniker, **kwargs):
+            return {"ok": True, "changed": False}
+        self._add(channel_name, moniker, **kwargs)
+        return {"ok": True, "changed": True}
+
+    def unmute(self, moniker: str, channel_name: str, acting: str, **kwargs) -> Dict[str, Any]:
+        if not acting or acting != moniker:
+            return {"ok": False, "code": "forbidden", "message": "you may only change your own mutes"}
+        if not self._exists(channel_name, moniker, **kwargs):
+            return {"ok": True, "changed": False}
+        self._remove(channel_name, moniker, **kwargs)
+        return {"ok": True, "changed": True}
+
+    def is_muted(self, channel_name: str, moniker: str, **kwargs) -> bool:
+        """Used only by the live push (bed). Pending lists and history do not call this."""
+        return self._exists(channel_name, moniker, **kwargs)
+
+    def _exists(self, channel_name: str, moniker: str, **kwargs) -> bool:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "select 1 from engine.channel_mute m join engine.__channel c on c.id = m.channel_id "
+                "where c.name = %s and m.moniker = %s",
+                (channel_name, moniker),
+            )
+            return cur.fetchone() is not None
+
+    def _add(self, channel_name: str, moniker: str, **kwargs) -> None:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "insert into engine.channel_mute (channel_id, moniker) "
+                "select id, %s from engine.__channel where name = %s on conflict do nothing",
+                (moniker, channel_name),
+            )
+
+    def _remove(self, channel_name: str, moniker: str, **kwargs) -> None:
+        with database.connect(kwargs["args"], pool=kwargs.get("pool")) as c, c.cursor() as cur:
+            cur.execute(
+                "delete from engine.channel_mute m using engine.__channel c "
+                "where c.id = m.channel_id and c.name = %s and m.moniker = %s",
+                (channel_name, moniker),
+            )
+
+
+mutes = _Mutes()
+

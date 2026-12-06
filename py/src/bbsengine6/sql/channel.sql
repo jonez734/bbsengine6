@@ -82,3 +82,20 @@ create index if not exists idx_engine_channel_subscriber_moniker on engine.__cha
 
 grant all on engine.__channel_subscriber to web, sysop, term;
 grant all on engine.__channel_subscriber_id_seq to web, sysop, term;
+
+-- Push-only mute. A muted channel is skipped by the live push for that member; messages are still stored, listed as
+-- pending, and shown in history. A member mutes or unmutes only their own channels.
+create table if not exists engine.channel_mute (
+    "id" bigserial unique not null primary key,
+    "channel_id" bigint not null constraint fk_channel_mute_channel
+        references engine.__channel(id) on update cascade on delete cascade,
+    "moniker" citext not null constraint fk_channel_mute_moniker
+        references engine.__member(moniker) on update cascade on delete cascade,
+    "datemuted" timestamptz default now(),
+    unique(channel_id, moniker)
+);
+
+create index if not exists idx_engine_channel_mute_moniker on engine.channel_mute(moniker);
+
+grant all on engine.channel_mute to web, sysop, term;
+grant all on engine.channel_mute_id_seq to web, sysop, term;
