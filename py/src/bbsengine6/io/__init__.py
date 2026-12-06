@@ -50,6 +50,7 @@ with warnings.catch_warnings():
     from .getch import getch_str as getch
     from .getch import install_signal_handlers
     from .getch import set_bell_window_seconds
+    from .getch import set_notification_bell
     from .getch import getch_utf8
     from .getch import set_getch_impl, get_getch_impl
 
@@ -119,6 +120,7 @@ __all__ = [
     "inputchar",
     "getch",
     "set_bell_window_seconds",
+    "set_notification_bell",
     "getch_utf8",
     "set_getch_impl",
     "get_getch_impl",

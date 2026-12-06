@@ -607,12 +607,25 @@ def _push_subscribed(moniker: Optional[str]) -> bool:
         return False
 
 
+# The notification bell is off by default. Unread mail shows in the bottombar instead. Enable it only with
+# set_notification_bell(True).
+_notification_bell_enabled = False
+
+
+def set_notification_bell(enabled: bool) -> None:
+    """Turn the notification bell on or off. It is off by default."""
+    global _notification_bell_enabled
+    _notification_bell_enabled = bool(enabled)
+
+
 def _emit_notification_bell_once() -> bool:
-    """Ring the bell at most once per notification window.
+    """Ring the bell at most once per notification window, when the bell is enabled.
 
     Kept under its old name for callers. The latch is now a window: see
-    :class:`BellWindow`.
+    :class:`BellWindow`. Does nothing while the notification bell is off (the default).
     """
+    if not _notification_bell_enabled:
+        return False
     if not _bell_window.should_ring():
         return False
     echo("{bel}", end="", flush=True)
