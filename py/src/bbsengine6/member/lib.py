@@ -194,6 +194,40 @@ def register_module_member(
     return insert(args, member, conn=conn, **insert_kwargs)
 
 
+_APP_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def app_identity_moniker(app: str) -> str:
+    """The namespaced identity an app sends messages as: ``<app>:message``.
+
+    ``app`` must be a plain lowercase word (letters, digits, underscores). A name with a colon, a space, or an upper-case
+    letter is refused, so the result always passes ``register_module_member``'s shape check.
+    """
+    if not isinstance(app, str) or not _APP_NAME.match(app):
+        raise ValueError(f"app name must be a plain lowercase word, got {app!r}")
+    return f"{app}:message"
+
+
+def _identity_exists(moniker: str, **kwargs) -> bool:
+    from bbsengine6 import database
+
+    with database.connect(kwargs["args"], pool=kwargs.get("pool"), set_role=False) as c, c.cursor() as cur:
+        cur.execute("select 1 from engine.__member where moniker = %s", (moniker,))
+        return cur.fetchone() is not None
+
+
+def ensure_app_identity(args, app: str, **kwargs) -> str:
+    """Create the app's message identity if it does not exist yet. Idempotent: a second call changes nothing.
+
+    The identity is a real member row, so the message rate-limit foreign key accepts it, and it is namespaced, so a human
+    cannot register the same name. Returns the moniker.
+    """
+    moniker = app_identity_moniker(app)
+    if not _identity_exists(moniker, args=args, **kwargs):
+        register_module_member(args, moniker, **kwargs)
+    return moniker
+
+
 def _get_thread_id() -> int:
     return threading.get_ident()
 
