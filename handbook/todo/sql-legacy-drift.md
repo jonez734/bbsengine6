@@ -38,7 +38,8 @@ them. Do not change the SQL or the Python until one of these is decided:
   listed only in `py/src/bbsengine6/backend/objects.py`.
 - `www/bbsenginedotorg.sql` (`member`, `__release`, `__file`, `release`, `file`)
   is not deployed to `zoid6`.
-- Migrations `migrate_channel_private.sql`, `migrate_message_reply.sql`, and
-  `migrate_rate_limit_window.sql` are applied to `zoid6` and `zoid6test`.
-  `migrate_channel_private.sql` must not be re-run on `zoid6`: its UPDATE is
-  not idempotent.
+- Migrations `migrate_message_reply.sql` and `migrate_rate_limit_window.sql`
+  are applied to `zoid6` and `zoid6test`.
+- `migrate_channel_private.sql` was removed from the source. It was applied to
+  `zoid6` and `zoid6test`; its UPDATE was not idempotent, so it must not be
+  re-created and re-run on `zoid6`.
