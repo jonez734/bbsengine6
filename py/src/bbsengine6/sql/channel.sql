@@ -10,6 +10,8 @@ create table engine.__channel (
     "name" text not null unique,
     "description" text,
     "announce_only" boolean not null default false,
+    -- A private channel's member list is visible to its members and sysops only. Private by default.
+    "private" boolean not null default true,
     "createdby" citext constraint fk_channel_createdby
         references engine.__member(moniker) on update cascade on delete set null,
     "datecreated" timestamptz default now(),

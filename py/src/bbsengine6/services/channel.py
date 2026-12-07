@@ -461,6 +461,19 @@ class ChannelService:
         }
 
 
+def can_list_members(channel: Dict[str, Any], moniker: str, is_sysop: bool, is_member: bool) -> bool:
+    """Whether ``moniker`` may see ``channel``'s member list.
+
+    A public channel lists its members for anyone. A private channel (the default) lists them for its members and for
+    sysops. A channel with no ``private`` value is treated as private, so the safe default holds.
+    """
+    if is_sysop:
+        return True
+    if channel.get("private", True) is False:
+        return True
+    return bool(is_member)
+
+
 class _Subscriptions:
     """Stored, opt-in channel subscriptions (engine.__channel_subscriber).
 
@@ -485,9 +498,27 @@ class _Subscriptions:
         self._remove(channel_name, moniker, **kwargs)
         return {"ok": True, "changed": True}
 
-    def subscribers(self, channel_name: str, **kwargs) -> List[str]:
-        """Monikers subscribed to a channel, oldest first."""
+    def subscribers(self, channel_name: str, viewer: Optional[str] = None, **kwargs) -> List[str]:
+        """Monikers subscribed to a channel, oldest first.
+
+        With ``viewer`` set (a caller asking on a member's behalf), the list is refused for a viewer who may not see it:
+        a non-member of a private channel gets an empty list. Without ``viewer`` the server's own reads (such as news
+        fan-out) get the full list.
+        """
+        if viewer is not None:
+            channel = self._channel_row(channel_name, **kwargs) or {}
+            is_member = viewer in set(self._list(channel_name, **kwargs))
+            is_sysop = member_module.issysop(self.args, moniker=viewer) is True
+            if not can_list_members(channel, viewer, is_sysop=is_sysop, is_member=is_member):
+                return []
         return self._list(channel_name, **kwargs)
+
+    def _channel_row(self, channel_name: str, **kwargs) -> Optional[Dict[str, Any]]:
+        """The channel's row (for its privacy flag), or None when there is no such channel."""
+        with database.connect(kwargs["args"], pool=kwargs.get("pool"), set_role=False) as c, c.cursor() as cur:
+            cur.execute("select name, private from engine.__channel where name = %s", (channel_name,))
+            row = cur.fetchone()
+            return {"name": row[0], "private": row[1]} if row else None
 
     # --- storage (database) ---
 
