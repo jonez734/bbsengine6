@@ -1,5 +1,6 @@
 -- migrate_message_reply.sql
 -- Threaded, flagged message replies. Idempotent: safe to run more than once.
+-- Applied to zoid6 and zoid6test.
 --
 -- A reply is a row in engine.__message whose parentmessageid is the message it answers. A message that asks for a
 -- reply carries reply_required (and its options, handler and limits). reply_once makes a sender reply at most once,
