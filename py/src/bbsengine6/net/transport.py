@@ -592,6 +592,22 @@ class PeerLoggingServerConnection(websockets.asyncio.server.ServerConnection):
     ) -> None:
         try:
             await super().handshake(process_request, process_response, server_header)
+            if self.request is None:
+                # The peer closed before sending an HTTP request. The library returns quietly in this case and logs
+                # its parser error at DEBUG, so the one operator-visible line comes from here, with the peer address.
+                peer = None
+                try:
+                    peer = self.transport.get_extra_info("peername")
+                except Exception:
+                    bbs_io.echo_traceback(
+                        "bbsengine6.net.transport.peer_logging.handshake.300:"
+                    )
+                logger.warning(
+                    "WS handshake failed peer=%s exc=%s: %s",
+                    _format_peer(peer),
+                    "ClosedBeforeRequest",
+                    "peer closed before sending an HTTP request",
+                )
         except websockets.exceptions.InvalidHandshake as exc:
             peer = None
             try:
