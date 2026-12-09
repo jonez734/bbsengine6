@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### feat(shop): shop record, owner and ledger move to bbsengine6
+
+`bbsengine6.shop` holds the behaviour every shop shares, by moniker and naming no shop: `record` (bank account and owner
+of a shop), `owner` (assign and clear, sysop only) and `ledger` (the shop's accounting log). They were in empyre's
+`empyre/shop/`. The owner must now be an engine member, since `shop.__shop.ownermoniker` references `engine.__member`;
+a non-member is refused with `no member named <name>` in place of the raw foreign-key error. Stock, restock and the
+office stay in empyre until the item tables are decided. Spec: `handbook/specs/shop.md`. Tests: `test_shop_owner.py`,
+`test_shop_record.py`, `test_shop_ledger_entries.py`.
+
 ### change(bank): exchange names its sides credits and tokens, not coins
 
 The bank's ledger holds credits (`bank.__account.balance`). `exchange`'s `to=` value is now `"credits"` (was `"coins"`), and its
