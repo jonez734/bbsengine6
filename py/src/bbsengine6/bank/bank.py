@@ -51,6 +51,7 @@ class BankService:
         description: str = "",
         member_moniker: str = "",
         conn: Any = None,
+        shopmoniker: str | None = None,
     ) -> Dict[str, Any]:
         """Add funds to an account.
 
@@ -102,9 +103,9 @@ class BankService:
                 acc = cur.fetchone()
                 cur.execute(
                     """INSERT INTO bank.__transaction
-                       (accountid, amount, transactiontype, description, membermoniker)
-                       VALUES (%s, %s, %s, %s, %s)""",
-                    (acc["id"], amount, transaction_type, description, member_moniker),
+                       (accountid, amount, transactiontype, description, membermoniker, shopmoniker)
+                       VALUES (%s, %s, %s, %s, %s, %s)""",
+                    (acc["id"], amount, transaction_type, description, member_moniker, shopmoniker),
                 )
                 return new_balance
 
@@ -382,6 +383,7 @@ class BankService:
         description: str = "",
         member_moniker: str = "",
         conn: Any = None,
+        shopmoniker: str | None = None,
     ) -> Dict[str, Any]:
         """Remove funds from an account.
 
@@ -433,9 +435,9 @@ class BankService:
                 new_balance = int(row["balance"])
                 cur.execute(
                     """INSERT INTO bank.__transaction
-                       (accountid, amount, transactiontype, description, membermoniker)
-                       VALUES (%s, %s, %s, %s, %s)""",
-                    (account_id, amount, transaction_type, description, member_moniker),
+                       (accountid, amount, transactiontype, description, membermoniker, shopmoniker)
+                       VALUES (%s, %s, %s, %s, %s, %s)""",
+                    (account_id, amount, transaction_type, description, member_moniker, shopmoniker),
                 )
                 return (True, new_balance, None)
 
