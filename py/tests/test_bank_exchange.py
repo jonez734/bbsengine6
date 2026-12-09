@@ -37,14 +37,25 @@ def bank(test_args, test_pool):
 
 
 @pytest.fixture
-def accounts(bank):
-    """A coin account and a token account, both at known balances, created in the test database."""
+def accounts(bank, test_args):
+    """A coin account at 100 and a token account at 0, reset on every test. The database keeps balances between runs,
+    so each test sets its own starting balances and removes its rows afterwards."""
+    from bbsengine6 import database
     coin, token = "exch_coin_jam", "exch_token_jam"
-    bank.account.update_balance  # ensure the module is loaded
-    for moniker, balance in ((coin, 100), (token, 0)):
-        bank.add_funds(moniker, balance, transaction_type="setup", description="exchange fixture") if balance else \
-            bank.account.get_or_create(moniker)
-    return coin, token
+    for moniker in (coin, token):
+        bank.account.get_or_create(moniker)
+    with database.connect(test_args) as c:
+        with database.cursor(c) as cur:
+            cur.execute("update bank.__account set balance = 100 where moniker = %s", (coin,))
+            cur.execute("update bank.__account set balance = 0 where moniker = %s", (token,))
+        c.commit()
+    yield coin, token
+    with database.connect(test_args) as c:
+        with database.cursor(c) as cur:
+            cur.execute("delete from bank.__transaction where accountid in "
+                        "(select id from bank.__account where moniker in (%s, %s))", (coin, token))
+            cur.execute("delete from bank.__account where moniker in (%s, %s)", (coin, token))
+        c.commit()
 
 
 def _balance(bank, moniker):
