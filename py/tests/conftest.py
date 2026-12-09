@@ -18,6 +18,16 @@ Function-scoped fixtures (autouse, integration only):
 
 import atexit
 import os
+import sys
+from pathlib import Path as _Path
+
+# Sibling projects the tests import by package name (bed, zoid6). Added from the meta-repo layout when present, the same
+# way scripts/empyre-run.sh does, so `pytest tests` works without a hand-built PYTHONPATH. No-op where they are absent.
+_WORK = _Path(__file__).resolve().parents[3]
+for _sibling in ("bed/src", "zoid6/src", "asimov/src", "playingcarddata/src"):
+    _path = str(_WORK / _sibling)
+    if (_WORK / _sibling).is_dir() and _path not in sys.path:
+        sys.path.append(_path)
 
 # Integration tests run against the test database, never the live zoid6 database.
 # BBSENGINE6_TEST_DBNAME (or BBSENGINE6_TEST_DB) overrides the name (default: zoid6test).
