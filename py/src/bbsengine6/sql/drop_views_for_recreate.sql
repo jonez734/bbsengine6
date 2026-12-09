@@ -9,3 +9,6 @@
 
 drop view if exists engine.folder;
 drop view if exists engine.session;
+drop view if exists bank.account;
+drop view if exists bank.transaction;
+drop view if exists shop.shop;

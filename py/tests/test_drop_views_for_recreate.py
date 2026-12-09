@@ -52,9 +52,10 @@ def test_drop_file_uses_if_exists():
 @pytest.mark.unit
 def test_every_dropped_view_is_recreated_by_startup():
     """Dropping a view is only safe if startup brings it back. Every view the drop file removes
-    must be in checkclasses.classlist with its SQL file, so the two lists cannot drift."""
-    from bbsengine6.backend import checkclasses
+    must be recreated from its file by checkbank (BANK_CLASSES) or checkclasses.classlist, so the lists cannot drift."""
+    from bbsengine6.backend import checkbank, checkclasses
 
     registered = {cls.lower() for cls, _ in checkclasses.classlist}
+    registered |= {cls.lower() for cls, _ in checkbank.RECREATED_VIEWS}
     missing = _dropped() - registered
     assert not missing, f"dropped but not recreated on startup: {sorted(missing)}"

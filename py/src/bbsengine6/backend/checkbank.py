@@ -5,6 +5,22 @@ from bbsengine6.backend import lib
 
 TARGET_ROLE = "zoid6"
 
+#: Bank and shop objects checkbank creates, in dependency order. Each view follows its table. The shop view comes last:
+#: it reads shop.__shop, and bank.transaction (with the ledger's shopmoniker) must exist first.
+#: test_drop_views_for_recreate reads this list, so the drop file and the recreate list cannot drift.
+BANK_CLASSES = (
+    ("bank.__account", "bank_account.sql"),
+    ("bank.account", "bank_account_view.sql"),
+    ("bank.__transaction", "bank_transaction.sql"),
+    ("bank.transaction", "bank_transaction_view.sql"),
+    ("bank.__transfer", "bank_transfer.sql"),
+    ("bank.transfer", "bank_transfer_view.sql"),
+    ("shop.shop", "shop_shop_view.sql"),
+)
+
+#: The plain-view entries checkbank recreates from a file (no double-underscore table names).
+RECREATED_VIEWS = tuple((cls, sql) for cls, sql in BANK_CLASSES if "__" not in cls)
+
 
 def init(args, **kwargs) -> bool:
     return True
@@ -89,17 +105,8 @@ def main(args, **kwargs):
     if failcount > 0:
         return False
 
-    bank_classes = (
-        ("bank.__account", "bank_account.sql"),
-        ("bank.account", "bank_account_view.sql"),
-        ("bank.__transaction", "bank_transaction.sql"),
-        ("bank.transaction", "bank_transaction_view.sql"),
-        ("bank.__transfer", "bank_transfer.sql"),
-        ("bank.transfer", "bank_transfer_view.sql"),
-    )
-
     failcount = 0
-    for cls, sql in bank_classes:
+    for cls, sql in BANK_CLASSES:
         io.echo(
             f"{{var:labelcolor}}class {{var:valuecolor}}{cls}{{var:labelcolor}}: ",
             end="",
