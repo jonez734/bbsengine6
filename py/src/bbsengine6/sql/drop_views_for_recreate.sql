@@ -12,3 +12,5 @@ drop view if exists engine.session;
 drop view if exists bank.account;
 drop view if exists bank.transaction;
 drop view if exists shop.shop;
+drop view if exists shop.shop_item;
+drop view if exists shop.shop_storage;

@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### feat(shop): items and stock move to bbsengine6
+
+`shop.__shop_item` and `shop.__shop_storage` (with `shop.shop_item` and `shop.shop_storage`) hold the items a shop sells and
+how many of each it holds. Stock is keyed to the shared record `shop.__shop`, not a game's town row. The item table
+carries no owner. Hotkeys stay unique across all shops. `bbsengine6.shop.stock`, `restock` and `office` move here from
+empyre and name no shop; the office takes `member_table` for its owner completer (default `engine.__member`). The
+loader now creates `shop.__shop` as well, which bbsengine6 did not load before. Tests: `test_shop_stock.py`,
+`test_shop_restock.py`, `test_shop_office.py`, `test_shop_items_stock_schema.py`.
+
 ### feat(shop): shop record, owner and ledger move to bbsengine6
 
 `bbsengine6.shop` holds the behaviour every shop shares, by moniker and naming no shop: `record` (bank account and owner

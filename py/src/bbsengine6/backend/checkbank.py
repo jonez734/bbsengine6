@@ -15,7 +15,12 @@ BANK_CLASSES = (
     ("bank.transaction", "bank_transaction_view.sql"),
     ("bank.__transfer", "bank_transfer.sql"),
     ("bank.transfer", "bank_transfer_view.sql"),
+    ("shop.__shop", "shop_shop.sql"),
     ("shop.shop", "shop_shop_view.sql"),
+    ("shop.__shop_item", "shop_item.sql"),
+    ("shop.shop_item", "shop_item_view.sql"),
+    ("shop.__shop_storage", "shop_storage.sql"),
+    ("shop.shop_storage", "shop_storage_view.sql"),
 )
 
 #: The plain-view entries checkbank recreates from a file (no double-underscore table names).

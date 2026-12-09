@@ -1,7 +1,7 @@
 # bbsengine6 shop: record, owner, ledger
 
-> Status: canonical for the shared shop record, its owner, and its ledger. Stock, restock and the office are not here:
-> they belong to the game that owns the items (empyre), and stay there until the item tables are decided.
+> Status: canonical for the shared shop record, its owner, its ledger, and its items and stock. The town row (location,
+> menu wiring) stays in the game (empyre). Updated for the item and stock move.
 
 A shop is named by its moniker. Nothing in `bbsengine6.shop` names a shop, so any game can use it for its own shops.
 
@@ -12,12 +12,29 @@ A shop is named by its moniker. Nothing in `bbsengine6.shop` names a shop, so an
   `dateupdated`.
 - `shop.shop`: the view over the table, with `dateupdatedlocal` in the viewer's timezone.
 
+## Items and stock
+
+- `shop.__shop_item`: the items any shop may sell. `moniker` (primary key), `status`, `price` (sale), `buyprice`
+  (buy-back), `hotkey` (one hex digit, unique across all shops), `modulepath`, `dateupdated`. Items carry no owner.
+- `shop.__shop_storage`: how many of each item a shop holds. Primary key `(shopmoniker, itemmoniker)`; `shopmoniker`
+  references `shop.__shop`, `itemmoniker` references `shop.__shop_item`, both cascade on update and delete. `count >= 0`.
+- `shop.shop_item` and `shop.shop_storage`: the views, with `dateupdatedlocal` in the viewer's timezone.
+
+Hotkeys are unique across all shops. A second shop that needs its own hotkeys would need a per-shop key; that is not
+built.
+
 ## Modules
 
 - `bbsengine6.shop.record`: `bank_account(conn, moniker)` and `owner(conn, moniker)`. Either returns `None` when the shop
   has no record.
 - `bbsengine6.shop.owner`: `assign(conn, shop, member, sysop)` and `clear(conn, shop, sysop)`. Sysop only.
 - `bbsengine6.shop.ledger`: `entries(conn, shop, limit)`, the shop's accounting log, newest first.
+- `bbsengine6.shop.stock`: `count`, `lock` (row lock for update), `check` and `apply`. A player's buy (`delta > 0`) takes
+  stock out of the shop. `apply` and `check` are called under `lock`.
+- `bbsengine6.shop.restock`: `add(conn, shop, item, count, sysop)`. Sysop only; takes no coins.
+- `bbsengine6.shop.office`: `office_main(args, shop=, player=, member_table=)`. R restock (sysop), L ledger, I inventory,
+  O owner (sysop), X back. The owner's completer draws from `member_table`, which defaults to `engine.__member`. A game
+  passes its own player table, so bbsengine6 names no game table.
 
 All three take a connection from the caller, accept dict or tuple rows, and leave commit to the caller.
 
@@ -39,7 +56,8 @@ casino, deposits) keep it null.
 
 ## Not here
 
-- Stock and prices (`empyre.__shop_storage`, `empyre.__shop_item`): empyre.
-- Restock and the office menu: empyre (`empyre/shop/`), which takes a moniker and calls into this package.
+- The town row `empyre.__shop` (location, status, menu module path): the game's own table. empyre keeps it as menu wiring.
+- The Iron Works menu, its item prompt and its seeding from `zoid6.json`: empyre.
 
-Tests: `py/tests/test_shop_owner.py`, `test_shop_record.py`, `test_shop_ledger_entries.py`, `test_shop_ledger.py`.
+Tests: `py/tests/test_shop_owner.py`, `test_shop_record.py`, `test_shop_ledger_entries.py`, `test_shop_ledger.py`,
+`test_shop_stock.py`, `test_shop_restock.py`, `test_shop_office.py`, `test_shop_items_stock_schema.py`.

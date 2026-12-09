@@ -1,8 +1,10 @@
-"""The shop behaviour shared by every shop: its record, owner and ledger, by moniker. Names no shop.
+"""The shop behaviour shared by every shop, by moniker, naming no shop: the record, owner and ledger, and the item stock,
+restock and office. The tables are the shop schema (shop.__shop, shop.__shop_item, shop.__shop_storage).
 
-Stock, restock and the office stay in the game that owns the items (empyre) until the item tables are decided.
+A game keeps its own town row and its items' rules (empyre keeps the Iron Works menu and seeding). It passes its own
+player table to the office's owner completer; the default is engine.__member.
 """
 
-from . import ledger, owner, record
+from . import ledger, office, owner, record, restock, stock
 
-__all__ = ["ledger", "owner", "record"]
+__all__ = ["ledger", "office", "owner", "record", "restock", "stock"]
