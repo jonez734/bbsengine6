@@ -99,29 +99,38 @@ def test_inputboolean_in_a_box_echoes_its_answer_at_the_origin():
     assert "Yes" in out
 
 
-def test_inputchoice_help_returns_the_prompt_to_the_origin():
+def test_inputchoice_help_redraws_the_prompt_after_the_help_text():
+    # Since 1381617 the prompt is redrawn from the current cursor, after the help output, not at the stored row.
     seen = {}
+    result = {}
 
     def help_fn(**kw):
         seen["called"] = True
 
     def run():
-        CHO.inputchoice("ok? ", "YN", "Y", help=help_fn)
+        result["choice"] = CHO.inputchoice("ok? ", "YN", "Y", help=help_fn)
 
     _, out = _box_then(run, "KEY_F1", "Y")
     assert seen.get("called")
-    # After help, the prompt is written again at the origin (row 11, after the box interior).
+    assert result["choice"] == "Y"
+    # Help text is followed by a fresh line and the prompt again: the redraw, not an absolute move to the old row.
     tail = out.split("help", 1)[1]
-    assert "\x1b[11;" in tail
+    assert tail.startswith("\nok? "), repr(tail)
+    assert "\x1b[11;" not in tail
 
 
-def test_inputchoice_f2_returns_the_prompt_to_the_origin():
+def test_inputchoice_f2_redraws_the_prompt_after_the_handler_output():
+    result = {}
+
     def run():
-        CHO.inputchoice("ok? ", "YN", "Y", f2_handler=lambda **kw: None)
+        result["choice"] = CHO.inputchoice("ok? ", "YN", "Y", f2_handler=lambda **kw: None)
 
     _, out = _box_then(run, "KEY_F2", "Y")
-    tail = out.split("ok? ", 1)[-1]
-    assert "\x1b[11;" in out.split("\x1b[11;", 1)[-1][:6] or "\x1b[11;" in out
+    assert result["choice"] == "Y"
+    # The prompt is drawn once before F2, then again after the handler output, with no absolute move to the old row.
+    assert out.count("ok? ") == 2
+    assert out.endswith("ok? "), repr(out[-20:])
+    assert "\x1b[11;" not in out
 
 
 def test_origin_helper_no_break_is_the_prompt_end():
