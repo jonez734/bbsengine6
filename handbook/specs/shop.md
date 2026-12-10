@@ -23,6 +23,22 @@ A shop is named by its moniker. Nothing in `bbsengine6.shop` names a shop, so an
 Hotkeys are unique across all shops. A second shop that needs its own hotkeys would need a per-shop key; that is not
 built.
 
+## Prices: two rules, documented on purpose
+
+An item can have two prices in two places. They are different rules, and both are kept.
+
+- **Shop (fixed).** `shop.__shop_item.price` is what a player pays the shop for one unit. It does not change with holdings.
+  `buyprice` is what the shop pays a player for one unit bought back, and it is always lower than `price` (half, for the
+  barbarian market). A sysop restock charges the shop's own account at `buyprice`, so restocking costs the shop what the shop
+  would pay to buy the item back.
+- **Market menu (scaled).** The barbarian market menu in empyre (`market.py`) charges `base + holding // divisor`, so the price
+  rises with what the player already holds (grain: 12, and 14 at 100 held). This is a game rule for player-to-market trade. The
+  base is the shop's `price`; the divisor lives in `market.py`.
+- **API.** `market.getprices` reports the menu's scaled price for the caller's own holdings. It does not report the shop's fixed
+  price; a client that needs the shop price reads `shop.__shop_item` directly.
+
+Restock is not a purchase: it takes no price from the player and is never scaled.
+
 ## Modules
 
 - `bbsengine6.shop.record`: `bank_account(conn, moniker)` and `owner(conn, moniker)`. Either returns `None` when the shop
