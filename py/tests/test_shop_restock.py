@@ -1,7 +1,7 @@
 """bbsengine6.shop.restock: a sysop adds stock to an item a shop holds. Takes no coins; names no shop."""
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -42,12 +42,15 @@ def test_a_restock_must_add_at_least_one():
 @pytest.mark.unit
 def test_a_restock_adds_to_the_named_shops_stock_row_under_lock():
     conn, cur = _conn({"count": 4})
-    result = restock.add(conn, "market", "grain", 5, sysop=True)
+    cur.fetchone.side_effect = [{"count": 4}, {"buyprice": 4}, {"bankaccount": "market_acct"}]
+    with patch("bbsengine6.shop.restock.bank.BankService") as svc:
+        svc.return_value.remove_funds.return_value = {"success": True}
+        result = restock.add(conn, "market", "grain", 5, sysop=True)
     assert result["success"] is True
     assert result["count"] == 9
-    select, update = cur.execute.call_args_list[0], cur.execute.call_args_list[1]
+    select = cur.execute.call_args_list[0]
     assert "for update" in select.args[0]
-    assert "shop.__shop_storage" in update.args[0]
+    update = [c for c in cur.execute.call_args_list if "update shop.__shop_storage" in c.args[0]][0]
     assert update.args[1][:3] == (9, "market", "grain")
 
 
@@ -60,7 +63,13 @@ def test_an_item_the_shop_has_no_row_for_is_refused():
 
 
 @pytest.mark.unit
-def test_restock_takes_no_coins():
+def test_restock_charges_the_shop_account_and_no_other():
+    """The charge is a debit of the shop's account (bank.__account, via the caller's connection); nothing else in the bank."""
     conn, cur = _conn({"count": 1})
-    restock.add(conn, "market", "grain", 5, sysop=True)
-    assert not any("bank." in c.args[0] for c in cur.execute.call_args_list)
+    cur.fetchone.side_effect = [{"count": 1}, {"buyprice": 4}, {"bankaccount": "market_acct"}]
+    with patch("bbsengine6.shop.restock.bank.BankService") as svc:
+        svc.return_value.remove_funds.return_value = {"success": True}
+        restock.add(conn, "market", "grain", 5, sysop=True)
+    debit = svc.return_value.remove_funds.call_args
+    assert debit.args == ("market_acct", 20)
+    assert debit.kwargs["shopmoniker"] == "market"
