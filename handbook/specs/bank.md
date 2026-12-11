@@ -1,7 +1,7 @@
 # bbsengine6 bank: ledger, units, and conversion
 
-> Status: canonical for the ledger and `exchange`. The currency design in the last section is a
-> requirement, not built. Updated 2026-11-25.
+> Status: canonical for the ledger and `exchange`. Per-account currency is built (`bank.__account.currency`,
+> `set_currency`). Multi-currency conversion (the last section) is a requirement, not built. Updated 2026-12-11.
 
 This spec covers the bank ledger, what a balance means, the `exchange` operation, and what a
 multi-currency bank would need. Authorization of bank requests (who may call which operation) is
@@ -16,10 +16,15 @@ in [auth-bank.md](./auth-bank.md).
   `description`, `membermoniker`.
 - `bank.__transfer`: a transfer **request** that needs approval before anything moves.
 
-**A balance is in credits.** `balance` is the system bank's credit balance, one implicit currency.
-The ledger cannot hold two currencies today. Every operation that changes `balance` writes a
-`__transaction` row, with the amount as a positive number and the direction in `transactiontype`.
-Games keep their own currency (empyre's coins, priced in credits) outside the ledger.
+**Each account has a currency.** `bank.__account.currency` is `citext not null default 'credits'`. The
+currencies in use are `credits` (the system pool, `zoid6_bank`, and `jam`, which is shared by casino and empyre),
+`coins` (empyre's accounts, its shops and its buildings) and `tokens` (casino's accounts). `set_currency` sets an
+account's currency; it refuses an unknown currency and leaves an account already in that currency alone.
+Whole numbers only. Every operation that changes `balance` writes a `__transaction` row, with the amount as a
+positive number and the direction in `transactiontype`.
+
+Conversion between currencies is not in the ledger. The credit-to-coin rate used to seed a building is a config key
+(`bank.credit_to_coin_rate` in empyre.json), applied by the game when it funds an account.
 
 ## Operations
 
@@ -63,10 +68,8 @@ accounts in one call. The two never share a code path, so an unapproved transfer
 The bank will need to accept currencies beyond coins and tokens (for example BTC or ETH). That is a
 requirement, not a current feature. A multi-currency design needs three things the bank does not have:
 
-1. **A currency identity on every balance.** `bank.__account` has no unit column. Either add a
-   `currency` column (with the account keyed by `(moniker, currency)`), or one account per currency.
-   Until this exists, a balance of 100 is 100 of "the" currency, and no conversion is meaningful.
-   This is the foundation; do it first.
+1. **A currency identity on every balance.** Done: `bank.__account.currency` (see above). Each account is one
+   currency, and a balance is only meaningful with its currency. Conversion still needs the rate source below.
 
 2. **A rate source, recorded.** A fixed ratio is a constant the caller owns. A market price changes,
    so a conversion must reference a specific rate that was in effect at a specific time. The rate
