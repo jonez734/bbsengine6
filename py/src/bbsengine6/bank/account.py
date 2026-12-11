@@ -57,6 +57,23 @@ class Account:
             )
             return cur.rowcount > 0
 
+    # The currencies a bank account may hold. credits is the bank default and zoid6's pool; coins is the empyre currency;
+    # tokens is casino's.
+    CURRENCIES = ("credits", "coins", "tokens")
+
+    def set_currency(self, moniker: str, currency: str) -> Dict[str, Any]:
+        """Set one account's currency. Idempotent: an account already in ``currency`` is left alone. Refuses an unknown
+        currency before writing."""
+        if currency not in self.CURRENCIES:
+            raise ValueError(f"unknown currency {currency!r}; expected one of {self.CURRENCIES}")
+        with database.connect(self.args) as conn, database.cursor(conn) as cur:
+            cur.execute(
+                "UPDATE bank.__account SET currency = %s WHERE moniker = %s AND currency <> %s",
+                (currency, moniker, currency),
+            )
+            conn.commit()
+            return {"success": True, "moniker": moniker, "currency": currency, "changed": cur.rowcount}
+
     def update_settings(self, moniker: str, **settings) -> Optional[Dict[str, Any]]:
         """Update account settings (minbalance, maxtransfer, attrs)."""
         allowed = {"minbalance", "maxtransfer", "attrs"}
