@@ -133,6 +133,14 @@ def main(args, **kwargs):
     if failcount > 0:
         return False
 
+    # The ledger's shop column and its check (bank_transaction_shop.sql). It needs bank.__transaction, so it runs after the
+    # classes. Idempotent: a fresh bank gets the column, and a bank that has it is left alone.
+    io.echo("{var:labelcolor}ledger shop column: ", end="")
+    if database.importsql(args, "bank_transaction_shop.sql", conn=conn, pool=pool) is False:
+        lib.fail()
+        return False
+    lib.ok()
+
     # Bank read functions (bank_read_functions.sql): members see only their own rows.
     # Installed here, not in checkfunctions, because they reference bank.* objects
     # that exist only after the classes above are created.
