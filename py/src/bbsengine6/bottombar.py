@@ -104,7 +104,7 @@ def _get_notification_status(args: Any = None, pool: Any = None, **kwargs) -> st
             count = cached
         if count and count > 0:
             # The star marks unread mail; the count is inside the parentheses, after it.
-            return f"F2: messages (*{count})"
+            return f"*F2: messages ({count})"
     except Exception:
         echo_traceback("bbsengine6.bottombar._get_notification_status:")
     return ""
