@@ -39,9 +39,12 @@ class BankService:
         self.transaction = Transaction(args)
         self.transfer_obj = Transfer(args)
 
-    def get_balance(self, moniker: str) -> int:
-        """Get account balance."""
-        return self.account.get_balance(moniker)
+    def get_balance(self, moniker: str, **kwargs) -> int:
+        """Get account balance. CONN_POOL_PATTERN: a conn in kwargs is the only session read on."""
+        if kwargs.get("conn") is None:
+            return self.account.get_balance(moniker)
+        account = self.account.get(moniker, **kwargs)
+        return int(account["balance"]) if account else 0
 
     def add_funds(
         self,
@@ -179,15 +182,15 @@ class BankService:
             logentry(reason, module="bank", action="issue", moniker=account, amount=amount)
         return outcome
 
-    def _account_exists(self, name: str) -> bool:
+    def _account_exists(self, name: str, **kwargs) -> bool:
         from bbsengine6 import database
 
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
                 cur.execute("SELECT 1 FROM bank.__account WHERE moniker = %s", (name,))
                 return cur.fetchone() is not None
 
-    def install_app_account(self, app: str, amount: int, *, pool: str = "zoid6_bank") -> Dict[str, Any]:
+    def install_app_account(self, app: str, amount: int, *, pool: str = "zoid6_bank", **kwargs) -> Dict[str, Any]:
         """Fund ``<app>_bank`` from ``pool`` with ``amount``, once. Install code only.
 
         If the app account already holds a balance, nothing is moved and the result is ``skipped``. This is what makes
@@ -200,14 +203,14 @@ class BankService:
         if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
             return {"success": False, "message": "amount must be a positive whole number"}
 
-        if self._account_exists(account) and self.get_balance(account) > 0:
+        if self._account_exists(account, **kwargs) and self.get_balance(account, **kwargs) > 0:
             return {"success": True, "skipped": True, "message": f"{account} already funded"}
-        result = self.allocate(pool, account, amount, f"{app.strip()} install")
+        result = self.allocate(pool, account, amount, f"{app.strip()} install", **kwargs)
         if not result.get("success"):
             return {"success": False, "message": result.get("message", "allocation failed")}
         return {"success": True, "message": f"Funded {account} with {amount} from {pool}"}
 
-    def allocate(self, from_bank: str, to_bank: str, amount: int, reason: str) -> Dict[str, Any]:
+    def allocate(self, from_bank: str, to_bank: str, amount: int, reason: str, **kwargs) -> Dict[str, Any]:
         """Move ``amount`` from one bank account to another, atomically. For install code only.
 
         This is system-initiated, so it bypasses the transfer approval flow. It is not reachable from any console menu.
@@ -263,13 +266,17 @@ class BankService:
             return {"success": True, "message": f"Allocated {amount} from {from_bank} to {to_bank}",
                     "from_new_balance": from_new, "to_new_balance": to_new}
 
-        with database.connect(self.args) as conn:
+        # A caller's conn is used as given: allocate writes on it and leaves the commit to the caller. Without one,
+        # allocate owns its session and commits or rolls back that session itself.
+        caller_owns = kwargs.get("conn") is not None
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
                 outcome = _work(cur)
-            if outcome.get("success"):
-                conn.commit()
-            else:
-                conn.rollback()
+            if not caller_owns:
+                if outcome.get("success"):
+                    conn.commit()
+                else:
+                    conn.rollback()
         if outcome.get("success"):
             logentry(
                 reason,

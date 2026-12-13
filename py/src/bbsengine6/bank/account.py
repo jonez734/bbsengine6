@@ -50,9 +50,9 @@ class Account:
             )
         return self._row_to_dict(cur.fetchone())
 
-    def get(self, moniker: str) -> Optional[Dict[str, Any]]:
-        """Get account by moniker."""
-        with database.connect(self.args) as conn, database.cursor(conn) as cur:
+    def get(self, moniker: str, **kwargs) -> Optional[Dict[str, Any]]:
+        """Get account by moniker. CONN_POOL_PATTERN: a conn in kwargs is the only session read on."""
+        with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
             cur.execute("SELECT * FROM bank.__account WHERE moniker = %s", (moniker,))
             row = cur.fetchone()
             if row:
