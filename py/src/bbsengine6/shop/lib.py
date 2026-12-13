@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Optional
 
 STATUSES = ("open", "closed")
-COLUMNS = ("moniker", "bankaccount", "modulepath", "ownermoniker", "status", "dateupdated")
+COLUMNS = ("moniker", "bankaccount", "modulepath", "ownermoniker", "status", "datecreated", "dateupdated")
 
 
 @dataclass
@@ -20,6 +20,7 @@ class ShopRecord:
     modulepath: str
     ownermoniker: Optional[str] = None
     status: str = "open"
+    datecreated: Optional[datetime] = None
     dateupdated: Optional[datetime] = None
 
     def __post_init__(self):
@@ -46,8 +47,8 @@ def ensure_shop(conn, moniker: str, bankaccount: str, modulepath: str, ownermoni
     rec = ShopRecord(moniker=moniker, bankaccount=bankaccount, modulepath=modulepath, ownermoniker=ownermoniker)
     with conn.cursor() as cur:
         cur.execute(
-            "insert into shop.__shop (moniker, bankaccount, ownermoniker, status, modulepath, dateupdated) "
-            "values (%s, %s, %s, %s, %s, now()) on conflict (moniker) do nothing",
+            "insert into shop.__shop (moniker, bankaccount, ownermoniker, status, modulepath, datecreated, dateupdated) "
+            "values (%s, %s, %s, %s, %s, now(), now()) on conflict (moniker) do nothing",
             (rec.moniker, rec.bankaccount, rec.ownermoniker, rec.status, rec.modulepath),
         )
     return rec

@@ -8,6 +8,7 @@ create table if not exists shop.__shop (
     "ownermoniker" citext constraint fk_shop_owner references engine.__member(moniker) on update cascade on delete set null,
     "status" text not null default 'open',
     "modulepath" text,
+    "datecreated" timestamptz default now(),
     "dateupdated" timestamptz default now()
 );
 

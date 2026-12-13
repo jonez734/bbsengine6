@@ -4,7 +4,8 @@ drop view if exists shop.shop;
 create view shop.shop as
     select
         s.*,
-        timezone(currentmember.tz, s.dateupdated) as dateupdatedlocal
+        timezone(currentmember.tz, s.dateupdated) as dateupdatedlocal,
+        timezone(currentmember.tz, s.datecreated) as datecreatedlocal
     from shop.__shop as s
     left join engine.__member as currentmember on (currentmember.loginid = current_user)
 ;

@@ -36,7 +36,7 @@ def _record(**over):
 def test_shop_record_is_a_dataclass_with_the_shop_columns():
     assert is_dataclass(ShopRecord)
     names = [f.name for f in fields(ShopRecord)]
-    assert names == ["moniker", "bankaccount", "modulepath", "ownermoniker", "status", "dateupdated"]
+    assert names == ["moniker", "bankaccount", "modulepath", "ownermoniker", "status", "datecreated", "dateupdated"]
 
 
 @pytest.mark.unit
