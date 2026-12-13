@@ -787,44 +787,55 @@ def _end_transaction_on_exit(conn, pool, *, auto_commit: bool, exception_occurre
 #    return kwargs
 
 
-def update(args: Any, table: str, pk: str, items: dict, **kwargs) -> bool:
+def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
     """Update rows in a table.
 
     Args:
       args: Application args (for debug logging)
       table: Table name
-      pk: Primary key value to match
+      pk: Primary key value to match (ignored when where= is given)
       items: Dict of column:value pairs to update
-      **kwargs: Optional - primarykey, mogrify, updatepk, commit
+      **kwargs: Optional -
+        primarykey, mogrify, updatepk, commit, conn, pool (as before);
+        where: dict of column:value, ANDed, matched with =. Replaces the primary key match when given;
+        where_not: dict of column:value, ANDed, matched with <> (a guard, e.g. only change what differs);
+        raise_on_error: True re-raises a database error (after rolling back on a passed conn). False (default) returns
+        False, as before.
 
     Returns:
-      True on success, False on connection error, raises on database error
+      True on success, False on error (unless raise_on_error=True)
     """
     primarykey = kwargs.get("primarykey", "id")
     _mogrify = kwargs.get("mogrify", False)
     updatepk = kwargs.get("updatepk", False)
     commit = kwargs.get("commit", True)
+    raise_on_error = kwargs.get("raise_on_error", False) is True
+    where = kwargs.get("where")
+    where_not = kwargs.get("where_not") or {}
 
     def _work(cur):
         _items = copy.deepcopy(items)
         if primarykey in _items and updatepk is False:
             del _items[primarykey]
-
         query = sql.SQL("update ") + _table_identifier(table, args) + sql.SQL(" set ")
         params = []
         dat = []
         for k, v in _items.items():
             params.append(sql.Identifier(k) + sql.SQL(" = %s"))  # type: ignore
             dat.append(convert_for_jsonb(v))
-
-        query = (
-            query
-            + sql.SQL(", ").join(params)  # type: ignore
-            + sql.SQL(" where ")
-            + sql.Identifier(primarykey)
-            + sql.SQL(" = %s")
-        )
-        dat.append(pk)
+        query = query + sql.SQL(", ").join(params)  # type: ignore
+        clauses = []
+        if where is not None:
+            for k, v in where.items():
+                clauses.append(sql.Identifier(k) + sql.SQL(" = %s"))
+                dat.append(convert_for_jsonb(v))
+        else:
+            clauses.append(sql.Identifier(primarykey) + sql.SQL(" = %s"))
+            dat.append(pk)
+        for k, v in where_not.items():
+            clauses.append(sql.Identifier(k) + sql.SQL(" <> %s"))
+            dat.append(convert_for_jsonb(v))
+        query = query + sql.SQL(" where ") + sql.SQL(" and ").join(clauses)
 
         if args.debug is True:
             io.echo(
@@ -851,6 +862,8 @@ def update(args: Any, table: str, pk: str, items: dict, **kwargs) -> bool:
                         conn.commit()
             except Exception as e:
                 io.echo_traceback(f"bbsengine6.database.update.200: {e}")
+                if raise_on_error:
+                    raise
                 return False
             return True
     try:
@@ -860,9 +873,14 @@ def update(args: Any, table: str, pk: str, items: dict, **kwargs) -> bool:
                 conn.commit()
     except Exception as e:
         io.echo_traceback(f"bbsengine6.database.update.200: {e}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        if raise_on_error:
+            raise
         return False
     return True
-
 
 def upsert(
     args: Any,
@@ -1010,24 +1028,33 @@ def insert(args: Any, table: str, items: dict, **kwargs: Any) -> int | bool:
       args: Application args (for debug logging)
       table: Table name
       items: Dict of column:value pairs to insert
-      **kwargs: Optional - primarykey, returnid, mogrify, conn, pool
+      **kwargs: Optional -
+        primarykey, returnid, mogrify, conn, pool, commit (as before);
+        on_conflict: "nothing" adds ``on conflict (<conflict>) do nothing``, so an existing row is left alone;
+        conflict: the column(s) the conflict is on; required with on_conflict;
+        raise_on_error: True re-raises a database error after rolling back. False (default) returns False, as before.
 
     Returns:
-      Inserted ID if returnid=True, True on success, False on error
+      Inserted ID if returnid=True, True on success, False on error (unless raise_on_error=True)
     """
 
     primarykey = kwargs.get("primarykey", "id")
     returnid = kwargs.get("returnid", True)
     _mogrify = kwargs.get("mogrify", True)
     commit = kwargs.get("commit", True)
-
-    #  cur = kwargs.get("cur", None)
-
-    ##    io.echo(f"bbsengine6.database.insert.100: {items=}", level="debug")
+    raise_on_error = kwargs.get("raise_on_error", False) is True
+    on_conflict = kwargs.get("on_conflict")
+    conflict = kwargs.get("conflict")
 
     if items is None:
         io.echo("bbsengine6.database.insert.120: no columns specified", level="error")
         return None
+
+    if on_conflict is not None:
+        if on_conflict != "nothing":
+            raise ValueError(f"database.insert: on_conflict must be 'nothing', not {on_conflict!r}")
+        if not conflict:
+            raise ValueError("database.insert: on_conflict needs conflict= (the column or columns it is on)")
 
     items_copy = copy.copy(items)
     columns = items_copy.keys()
@@ -1047,6 +1074,15 @@ def insert(args: Any, table: str, items: dict, **kwargs: Any) -> int | bool:
         params.append("%s")
     query = query + sql.SQL(", ").join([sql.SQL(p) for p in params])
     query = query + sql.SQL(")")
+
+    if on_conflict is not None:
+        cols = [conflict] if isinstance(conflict, str) else list(conflict)
+        query = (
+            query
+            + sql.SQL(" on conflict (")
+            + sql.SQL(", ").join([sql.Identifier(c) for c in cols])
+            + sql.SQL(") do nothing")
+        )
 
     dat = [convert_for_jsonb(v) for v in items_copy.values()]
     if returnid is True:
@@ -1075,8 +1111,8 @@ def insert(args: Any, table: str, items: dict, **kwargs: Any) -> int | bool:
             conn.commit()
         return returnval
 
+    conn = kwargs.get("conn", None)
     try:
-        conn = kwargs.get("conn", None)
         if conn is None:
             pool = kwargs.get("pool", None)
             if pool is None:
@@ -1092,12 +1128,10 @@ def insert(args: Any, table: str, items: dict, **kwargs: Any) -> int | bool:
                 conn.rollback()
             except Exception:
                 pass
+        if raise_on_error:
+            raise
         return False
 
-
-# @see https://soft-builder.com/how-to-list-all-schemas-in-postgresql/
-# @since 20230510
-# tables, views, etc. NOT functions
 def classexists(args: Any, name: str, **kwargs: Any) -> bool:
     def _work(conn):
         mogrify = kwargs.get("mogrify", False)
