@@ -24,6 +24,16 @@ def _conn(row=None):
     return conn, cur
 
 
+def _conn_with_account(bankaccount="market_bank"):
+    """A connection where the bank account exists: ensure_shop's precondition check finds it, and the shop insert
+    does not read a row."""
+    cur = MagicMock()
+    cur.fetchone.side_effect = [{"moniker": bankaccount}, None]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    return conn, cur
+
+
 def _record(**over):
     base = dict(moniker="ironworks", bankaccount="ironworks_bank", modulepath="ironworks.main")
     base.update(over)
@@ -103,7 +113,7 @@ def test_the_module_names_no_shop_and_no_empyre_table():
 
 @pytest.mark.unit
 def test_ensure_shop_writes_the_shared_record_with_its_bank_account():
-    conn, cur = _conn(row=None)
+    conn, cur = _conn_with_account()
     rec = ensure_shop(conn, "market", "market_bank", "market.main")
     assert isinstance(rec, ShopRecord)
     sqls = [c.args for c in cur.execute.call_args_list]
@@ -115,14 +125,15 @@ def test_ensure_shop_writes_the_shared_record_with_its_bank_account():
 
 @pytest.mark.unit
 def test_ensure_shop_never_creates_a_bank_account():
-    conn, cur = _conn(row=None)
+    conn, cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main")
-    assert not any("bank.__account" in c.args[0] for c in cur.execute.call_args_list)
+    writes = [c.args[0] for c in cur.execute.call_args_list if c.args[0].lstrip().lower().startswith(("insert", "update"))]
+    assert not any("bank.__account" in w for w in writes), "ensure_shop must not write the bank account"
 
 
 @pytest.mark.unit
 def test_ensure_shop_leaves_the_owner_null_by_default():
-    conn, cur = _conn(row=None)
+    conn, cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main")
     insert = [c.args for c in cur.execute.call_args_list if "insert into shop.__shop" in c.args[0]][0]
     assert "null, 'open'" in insert[0] or None in insert[1]
@@ -130,7 +141,7 @@ def test_ensure_shop_leaves_the_owner_null_by_default():
 
 @pytest.mark.unit
 def test_ensure_shop_takes_the_owner_when_given():
-    conn, cur = _conn(row=None)
+    conn, cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main", ownermoniker="alice")
     insert = [c.args for c in cur.execute.call_args_list if "insert into shop.__shop" in c.args[0]][0]
     assert "alice" in insert[1]
@@ -139,7 +150,7 @@ def test_ensure_shop_takes_the_owner_when_given():
 @pytest.mark.unit
 def test_ensure_shop_does_not_commit_on_its_own():
     """The caller owns the transaction: ensure_shop writes and leaves the commit to whoever opened the connection."""
-    conn, _cur = _conn(row=None)
+    conn, _cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main")
     conn.commit.assert_not_called()
 

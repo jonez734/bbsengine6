@@ -41,11 +41,19 @@ class ShopRecord:
 def ensure_shop(conn, moniker: str, bankaccount: str, modulepath: str, ownermoniker: Optional[str] = None) -> ShopRecord:
     """Create the shop's shared record if it is missing, and return it. A rerun finds the row and changes nothing.
 
-    Validates before it writes. The bank account must already exist; this function does not create it, and it does
+    Validates before it writes. The bank account must already exist on ``conn``: it is checked there first, and a
+    missing account is refused before the shop row is written. This function does not create the account, and it does
     not commit.
     """
     rec = ShopRecord(moniker=moniker, bankaccount=bankaccount, modulepath=modulepath, ownermoniker=ownermoniker)
     with conn.cursor() as cur:
+        # The shop row references the account, so the account must be visible on this same connection first. The
+        # check runs on the caller's conn; a missing account is refused here rather than failing the insert.
+        cur.execute("select moniker from bank.__account where moniker = %s", (rec.bankaccount,))
+        if cur.fetchone() is None:
+            raise ValueError(
+                f"shop {rec.moniker!r} needs bank account {rec.bankaccount!r}, which does not exist on this connection"
+            )
         cur.execute(
             "insert into shop.__shop (moniker, bankaccount, ownermoniker, status, modulepath, datecreated, dateupdated) "
             "values (%s, %s, %s, %s, %s, now(), now()) on conflict (moniker) do nothing",
