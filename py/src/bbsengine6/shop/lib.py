@@ -1,0 +1,53 @@
+"""The shared shop record (shop.__shop) as a dataclass, and ensure_shop to create it. Any shop, by moniker.
+
+A shop is named by its moniker and holds its bank account, its owner (an engine member, or none), and its module path.
+bbsengine6 never creates a bank account: the caller creates the account before it calls ensure_shop, because the
+shop row references it. ensure_shop does not commit; the caller owns the transaction.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+
+STATUSES = ("open", "closed")
+COLUMNS = ("moniker", "bankaccount", "modulepath", "ownermoniker", "status", "dateupdated")
+
+
+@dataclass
+class ShopRecord:
+    moniker: str
+    bankaccount: str
+    modulepath: str
+    ownermoniker: Optional[str] = None
+    status: str = "open"
+    dateupdated: Optional[datetime] = None
+
+    def __post_init__(self):
+        if not isinstance(self.moniker, str) or not self.moniker.strip():
+            raise ValueError("a shop needs a moniker")
+        if not isinstance(self.bankaccount, str) or not self.bankaccount.strip():
+            raise ValueError(f"shop {self.moniker!r} needs a bank account")
+        if self.status not in STATUSES:
+            raise ValueError(f"shop {self.moniker!r} status must be one of {STATUSES}, not {self.status!r}")
+
+    @classmethod
+    def from_row(cls, row):
+        """Build a record from one shop.__shop row: a dict row by column name, or a tuple in COLUMNS order."""
+        values = {c: row.get(c) for c in COLUMNS} if isinstance(row, dict) else dict(zip(COLUMNS, row))
+        return cls(**values)
+
+
+def ensure_shop(conn, moniker: str, bankaccount: str, modulepath: str, ownermoniker: Optional[str] = None) -> ShopRecord:
+    """Create the shop's shared record if it is missing, and return it. A rerun finds the row and changes nothing.
+
+    Validates before it writes. The bank account must already exist; this function does not create it, and it does
+    not commit.
+    """
+    rec = ShopRecord(moniker=moniker, bankaccount=bankaccount, modulepath=modulepath, ownermoniker=ownermoniker)
+    with conn.cursor() as cur:
+        cur.execute(
+            "insert into shop.__shop (moniker, bankaccount, ownermoniker, status, modulepath, dateupdated) "
+            "values (%s, %s, %s, %s, %s, now()) on conflict (moniker) do nothing",
+            (rec.moniker, rec.bankaccount, rec.ownermoniker, rec.status, rec.modulepath),
+        )
+    return rec
