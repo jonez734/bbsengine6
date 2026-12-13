@@ -15,13 +15,14 @@ A shop is named by its moniker. Nothing in `bbsengine6.shop` names a shop, so an
 ## Items and stock
 
 - `shop.__shop_item`: the items any shop may sell. `moniker` (primary key), `status`, `price` (sale), `buyprice`
-  (buy-back), `hotkey` (one hex digit, unique across all shops), `modulepath`, `dateupdated`. Items carry no owner.
+  (buy-back), `modulepath`, `dateupdated`. Items carry no owner and no key.
 - `shop.__shop_storage`: how many of each item a shop holds. Primary key `(shopmoniker, itemmoniker)`; `shopmoniker`
   references `shop.__shop`, `itemmoniker` references `shop.__shop_item`, both cascade on update and delete. `count >= 0`.
 - `shop.shop_item` and `shop.shop_storage`: the views, with `dateupdatedlocal` in the viewer's timezone.
 
-Hotkeys are unique across all shops. A second shop that needs its own hotkeys would need a per-shop key; that is not
-built.
+There is no hotkey in the shared item record. A key is menu UI: a game's prompt or menu chooses its own keys. The
+Iron Works item prompt uses tab completion and unique-prefix matching, with no key shortcut. `menu_next` and the
+listbox may supply keys later; that is not built.
 
 ## Prices: two rules, documented on purpose
 

@@ -17,14 +17,20 @@ def _text(name):
 
 
 @pytest.mark.unit
-def test_the_item_table_has_price_buyprice_and_a_unique_hex_hotkey():
+def test_the_item_table_has_price_and_buyprice_and_no_hotkey():
+    """Keys are menu UI (the prompt, or menu_next later), not shared item data. The item table holds price and buyprice.
+    Comments are ignored: a note that there is no hotkey is documentation, not a column."""
     text = _text("shop_item.sql")
-    assert "create table if not exists shop.__shop_item" in text
-    assert re.search(r'"price"\s+bigint', text)
-    assert re.search(r'"buyprice"\s+bigint', text)
-    assert re.search(r'"hotkey"\s+char\(1\)', text)
-    assert "'^[0-9A-F]$'" in text
-    assert 'unique ("hotkey")' in text
+    sql = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("--"))
+    assert "create table if not exists shop.__shop_item" in sql
+    assert re.search(r'"price"\s+bigint', sql)
+    assert re.search(r'"buyprice"\s+bigint', sql)
+    assert "hotkey" not in sql
+
+
+@pytest.mark.unit
+def test_the_item_view_has_no_hotkey():
+    assert "hotkey" not in _text("shop_item_view.sql")
 
 
 @pytest.mark.unit
