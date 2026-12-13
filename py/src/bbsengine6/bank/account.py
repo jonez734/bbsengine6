@@ -9,21 +9,46 @@ class Account:
     def __init__(self, args: Any):
         self.args = args
 
-    def get_or_create(self, moniker: str, initial_balance: int = 0) -> Dict[str, Any]:
-        """Get existing account or create new one."""
-        with database.connect(self.args) as conn, database.cursor(conn) as cur:
-            cur.execute("SELECT * FROM bank.__account WHERE moniker = %s", (moniker,))
-            row = cur.fetchone()
-            if row:
-                return self._row_to_dict(row)
+    def get_or_create(self, moniker: str, initial_balance: int = 0, **kwargs) -> Dict[str, Any]:
+        """Get the account, or create it with ``initial_balance`` and the column default currency.
 
-            cur.execute(
-                """INSERT INTO bank.__account (moniker, balance) VALUES (%s, %s)
-                       RETURNING *""",
-                (moniker, initial_balance)
-            )
-            row = cur.fetchone()
+        CONN_POOL_PATTERN: a ``conn`` in kwargs is the only session used; nothing is committed here, so the caller's
+        transaction keeps the row. Without one, a session comes from database.connect(args, **kwargs).
+        """
+        with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
+            return self._get_or_insert(cur, moniker, initial_balance, currency=None)
+
+    def ensure(self, moniker: str, *, currency: str, balance: int = 0, **kwargs) -> Dict[str, Any]:
+        """Create the account with an explicit currency if it is missing; an existing account is returned unchanged.
+
+        Validation runs before any SQL: a non-empty moniker, a currency in CURRENCIES, and a balance of zero or more.
+        An existing account keeps its currency and balance (no update). CONN_POOL_PATTERN as for get_or_create.
+        """
+        if not isinstance(moniker, str) or not moniker.strip():
+            raise ValueError("an account needs a moniker")
+        if currency not in self.CURRENCIES:
+            raise ValueError(f"unknown currency {currency!r}; expected one of {self.CURRENCIES}")
+        if not isinstance(balance, int) or balance < 0:
+            raise ValueError(f"account {moniker!r} opening balance must be a whole number of zero or more")
+        with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
+            return self._get_or_insert(cur, moniker, balance, currency=currency)
+
+    def _get_or_insert(self, cur, moniker: str, balance: int, currency) -> Dict[str, Any]:
+        cur.execute("SELECT * FROM bank.__account WHERE moniker = %s", (moniker,))
+        row = cur.fetchone()
+        if row:
             return self._row_to_dict(row)
+        if currency is None:
+            cur.execute(
+                "INSERT INTO bank.__account (moniker, balance) VALUES (%s, %s) RETURNING *",
+                (moniker, balance),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO bank.__account (moniker, balance, currency) VALUES (%s, %s, %s) RETURNING *",
+                (moniker, balance, currency),
+            )
+        return self._row_to_dict(cur.fetchone())
 
     def get(self, moniker: str) -> Optional[Dict[str, Any]]:
         """Get account by moniker."""
