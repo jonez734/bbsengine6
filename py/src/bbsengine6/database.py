@@ -610,71 +610,59 @@ def transaction(conn: Any, **kwargs: Any) -> Any:
 @contextmanager
 def connect(
     args: Any,
-    pool: Any = None,
     *,
     auto_commit: bool = True,
     wrapper: bool = False,
     set_role: str | bool | None = None,
     **kwargs: Any,
 ) -> Generator[Any, None, None]:
-    """Context manager that safely gets a connection and returns it to the pool.
+    """Context manager for a database connection, per specs/CONN_POOL_PATTERN.md.
 
-    Args:
-      args: Application args (for logging, optional)
-      pool: ConnectionPool instance
-      auto_commit: If True (default), commits before returning connection to pool.
-                   Set to False for multi-statement transactions.
-      wrapper: If True, yields DatabaseConnection wrapper with method-style API.
-      set_role: Role selection for this connection.
-                - a role name: runs SET LOCAL ROLE <name>.
-                - None (default): inherits the context role set by
-                  set_current_role(), if any.
-                - False: no role switch, even when a context role is set. Use this
-                  when the connection must keep its login role, e.g. bed's
-                  definer-function calls.
-                The role reverts automatically at transaction end.
-      **kwargs: Additional arguments
+    Keyword arguments (CONN_POOL_PATTERN; neither is a declared parameter):
+      conn: a connection the caller already holds. It is yielded as-is: not checked out of a pool, not committed,
+            rolled back, or closed here. The caller owns its transaction.
+      pool: the ConnectionPool to check a connection out of. Without it, and without conn, getpool(args) is used.
+      readonly: accepted for compatibility and ignored; it is optional.
+
+    Options (keyword-only):
+      auto_commit: a checked-out connection commits on a clean exit (default). False for multi-statement work.
+      wrapper: yield a DatabaseConnection wrapper instead of the raw connection.
+      set_role: a role to SET LOCAL for a checked-out connection. None inherits the context role; False keeps the
+                login role. A passed conn is never role-switched here: its caller set its role.
 
     Yields:
-      Connection from pool (raw or DatabaseConnection wrapper if wrapper=True)
+      The caller's conn, or a connection checked out of the pool (raw, or wrapped when wrapper=True).
+
+    Raises:
+      ValueError: when neither a conn nor a usable pool can be found.
     """
-    import traceback
+    kwargs.pop("readonly", None)
+    passed_conn = kwargs.get("conn")
+    _debug = bool(args) and getattr(args, "debug", False) is True
 
-    _debug = args and getattr(args, "debug", False) is True
-    if _debug:
-        stack = "".join(traceback.format_stack()[-15:])
-        io.echo(
-            f"database.connect: entering, args.debug={getattr(args, 'debug', 'MISSING')}, auto_commit={auto_commit}, pool={id(pool) if pool else None}",
-            level="debug",
-        )
-        io.echo(f"database.connect: call stack:\n{stack}", level="debug")
+    if passed_conn is not None:
+        # The caller's session: use it as given. Nothing is checked out, committed, rolled back, or closed here.
+        if _debug:
+            io.echo(f"database.connect: using caller's conn id={id(passed_conn)}", level="debug")
+        yield passed_conn
+        return
 
-    if "readonly" in kwargs:
-        del kwargs["readonly"]
-
+    pool = kwargs.get("pool")
     if pool is None:
-        # CONN_POOL_PATTERN fallback: try to get pool from args
-        if args is not None and hasattr(args, "databasename"):
-            try:
-                pool = getpool(args)
-            except Exception:
-                io.echo("bbsengine6.database.connect.200: pool is None", level="error")
-                raise ValueError("pool is None")
-        else:
-            io.echo("bbsengine6.database.connect.200: pool is None", level="error")
-            raise ValueError("pool is None")
+        try:
+            pool = getpool(args)
+        except Exception as e:
+            io.echo(f"bbsengine6.database.connect.200: no pool: {e}", level="error")
+            raise ValueError("bbsengine6.database.connect: pool is None and no pool can be made from args") from e
 
     conn: Any = None
     try:
         conn = pool.getconn()
         conn.autocommit = False
         if _debug:
-            io.echo(
-                f"database.connect: got conn id={id(conn)}, autocommit={conn.autocommit}, status={conn.pgconn.transaction_status}",
-                level="debug",
-            )
+            io.echo(f"database.connect: checked out conn id={id(conn)} from pool id={id(pool)}", level="debug")
     except Exception as e:
-        io.echo_traceback(f"bbsengine6.database.connect.300: {e}")
+        io.echo_traceback(f"bbsengine6.database.connect.100: {e}")
         raise
 
     if set_role is None:
@@ -686,14 +674,9 @@ def connect(
         try:
             if not rolexists(args, set_role, conn=conn):
                 pool.putconn(conn)
-                raise ValueError(
-                    f"database.connect: role {set_role!r} does not exist"
-                )
+                raise ValueError(f"database.connect: role {set_role!r} does not exist")
             with conn.cursor() as cur:
-                stmt = sql.SQL("SET LOCAL ROLE {}").format(
-                    sql.Identifier(set_role)
-                )
-                cur.execute(stmt)
+                cur.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(set_role)))
         except ValueError:
             raise
         except Exception as e:
@@ -708,8 +691,7 @@ def connect(
         else:
             yield conn
     except (EOFError, KeyboardInterrupt):
-        # A user exit (Ctrl-D or Ctrl-C) is not an error. Roll back so nothing half-written
-        # persists, and let the menu loop end. No traceback: the caller prints the exit line.
+        # A user exit (Ctrl-D or Ctrl-C) is not an error. Roll back so nothing half-written persists.
         exception_occurred = True
         _safe_rollback(conn)
         raise
@@ -726,28 +708,13 @@ def connect(
         raise
     finally:
         if conn is not None:
-            conn_id = id(conn)
-            pool_id = id(pool)
-            try:
-                tx_status = conn.pgconn.transaction_status
-            except Exception:
-                tx_status = "unknown"
             if _debug:
                 io.echo(
-                    f"database.connect: finally for conn id={conn_id} ({hex(conn_id)}), pool id={pool_id}, status={tx_status}, auto_commit={auto_commit}, exception={exception_occurred}",
+                    f"database.connect: returning conn id={id(conn)} to pool id={id(pool)}, "
+                    f"auto_commit={auto_commit}, exception={exception_occurred}",
                     level="debug",
                 )
-            _end_transaction_on_exit(
-                conn,
-                pool,
-                auto_commit=auto_commit,
-                exception_occurred=exception_occurred,
-            )
-            if _debug:
-                io.echo(
-                    f"database.connect: putconn done conn id={conn_id} ({hex(conn_id)}), pool id={pool_id}, tx_status before={tx_status}",
-                    level="debug",
-                )
+            _end_transaction_on_exit(conn, pool, auto_commit=auto_commit, exception_occurred=exception_occurred)
 
 
 def _connection_lost(conn) -> bool:
