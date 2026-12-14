@@ -647,7 +647,7 @@ def connect(
         yield passed_conn
         return
 
-    pool = kwargs.get("pool")
+    pool = kwargs.get("pool", None)
     if pool is None:
         try:
             pool = getpool(args)
