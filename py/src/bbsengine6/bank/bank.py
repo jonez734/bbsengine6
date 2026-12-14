@@ -205,12 +205,15 @@ class BankService:
         if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
             return {"success": False, "message": "amount must be a positive whole number"}
 
-        if self._account_exists(account, **kwargs) and self.get_balance(account, **kwargs) > 0:
+        # The target is the allocation: fund up to it. A balance at or above the target is funded, so a rerun moves nothing.
+        held = self.get_balance(account, **kwargs) if self._account_exists(account, **kwargs) else 0
+        shortfall = amount - held
+        if shortfall <= 0:
             return {"success": True, "skipped": True, "message": f"{account} already funded"}
-        result = self.allocate(pool, account, amount, f"{app.strip()} install", **kwargs)
+        result = self.allocate(pool, account, shortfall, f"{app.strip()} install", **kwargs)
         if not result.get("success"):
             return {"success": False, "message": result.get("message", "allocation failed")}
-        return {"success": True, "message": f"Funded {account} with {amount} from {pool}"}
+        return {"success": True, "message": f"Funded {account} with {shortfall} from {pool} (target {amount})"}
 
     def allocate(self, from_bank: str, to_bank: str, amount: int, reason: str, **kwargs) -> Dict[str, Any]:
         """Move ``amount`` from one bank account to another, atomically. For install code only.
