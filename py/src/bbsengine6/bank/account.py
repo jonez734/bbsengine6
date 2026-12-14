@@ -134,3 +134,15 @@ class Account:
             "attrs": row["attrs"] or {},
             "created": row["created"],
         }
+
+
+def has_pool(args: Any, pool: str, **kwargs: Any) -> bool:
+    """True when the named pool account exists and holds a balance above zero.
+
+    Generic: the caller names the pool, so no game's account is assumed. CONN_POOL_PATTERN: a ``conn`` in kwargs is the
+    only session read. Install prechecks use it before any seed is written, so a missing pool stops the install early.
+    """
+    if not isinstance(pool, str) or not pool.strip():
+        raise ValueError("has_pool needs a pool account name")
+    row = Account(args).get(pool, **kwargs)
+    return row is not None and int(row["balance"]) > 0
