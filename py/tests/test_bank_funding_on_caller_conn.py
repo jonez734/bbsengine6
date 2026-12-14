@@ -105,27 +105,24 @@ def test_allocate_without_a_conn_still_commits_its_own_session():
 def test_install_app_account_funds_on_the_passed_conn():
     svc = _svc()
     conn = MagicMock()
-    with patch.object(svc, "_account_exists", return_value=False) as exists, \
-         patch.object(svc, "get_balance", return_value=0) as bal, \
+    with patch.object(svc, "_already_allocated", return_value=False) as marker, \
          patch.object(svc, "allocate", return_value={"success": True}) as alloc:
         result = svc.install_app_account("empyre", 100, pool="zoid6_bank", conn=conn)
     assert result["success"] is True
-    assert exists.call_args.kwargs.get("conn") is conn
-    # A missing account is not read for its balance (the check short-circuits), so get_balance may not be called.
-    assert bal.call_count == 0
+    assert marker.call_args.kwargs.get("conn") is conn
     assert alloc.call_args.kwargs.get("conn") is conn
 
 
 @pytest.mark.unit
-def test_install_app_account_passes_the_conn_to_the_balance_read_when_the_account_exists():
+def test_install_app_account_checks_the_marker_on_the_passed_conn_and_skips_when_present():
     svc = _svc()
     conn = MagicMock()
-    with patch.object(svc, "_account_exists", return_value=True), \
-         patch.object(svc, "get_balance", return_value=0) as bal, \
-         patch.object(svc, "allocate", return_value={"success": True}) as alloc:
-        svc.install_app_account("empyre", 100, pool="zoid6_bank", conn=conn)
-    assert bal.call_args.kwargs.get("conn") is conn
-    assert alloc.call_args.kwargs.get("conn") is conn
+    with patch.object(svc, "_already_allocated", return_value=True) as marker, \
+         patch.object(svc, "allocate") as alloc:
+        result = svc.install_app_account("empyre", 100, pool="zoid6_bank", conn=conn)
+    assert result["skipped"] is True
+    assert marker.call_args.kwargs.get("conn") is conn
+    alloc.assert_not_called()
 
 
 @pytest.mark.unit

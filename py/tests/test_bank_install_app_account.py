@@ -1,7 +1,7 @@
 """install_app_account: create <app>_bank and fund it from the pool once. A rerun moves nothing.
 
-It funds by calling allocate from the pool account (zoid6_bank by default). If the app account already exists with a
-balance, the install does nothing.
+It funds by calling allocate from the pool account. Funded once: an app with its install allocation row is left alone,
+whatever its balance; an app without one is funded with the full allocation.
 """
 
 from unittest.mock import MagicMock, patch
@@ -17,9 +17,8 @@ def _svc():
 
 def test_a_fresh_app_is_created_and_funded_from_the_pool():
     svc = _svc()
-    svc.get_balance = MagicMock(return_value=0)
     svc.allocate = MagicMock(return_value={"success": True})
-    with patch.object(svc, "_account_exists", return_value=False):
+    with patch.object(svc, "_already_allocated", return_value=False):
         result = svc.install_app_account("empyre", 100_000, pool="zoid6_bank")
     assert result["success"] is True
     svc.allocate.assert_called_once_with("zoid6_bank", "empyre_bank", 100_000, "empyre install")
@@ -28,8 +27,7 @@ def test_a_fresh_app_is_created_and_funded_from_the_pool():
 def test_a_rerun_on_a_funded_app_moves_nothing():
     svc = _svc()
     svc.allocate = MagicMock(return_value={"success": True})
-    with patch.object(svc, "_account_exists", return_value=True), \
-         patch.object(svc, "get_balance", return_value=100_000):
+    with patch.object(svc, "_already_allocated", return_value=True):
         result = svc.install_app_account("empyre", 100_000, pool="zoid6_bank")
     assert result["success"] is True
     assert result.get("skipped") is True
@@ -39,8 +37,7 @@ def test_a_rerun_on_a_funded_app_moves_nothing():
 def test_an_existing_but_empty_app_account_is_funded_once():
     svc = _svc()
     svc.allocate = MagicMock(return_value={"success": True})
-    with patch.object(svc, "_account_exists", return_value=True), \
-         patch.object(svc, "get_balance", return_value=0):
+    with patch.object(svc, "_already_allocated", return_value=False):
         svc.install_app_account("casino", 100_000, pool="zoid6_bank")
     svc.allocate.assert_called_once_with("zoid6_bank", "casino_bank", 100_000, "casino install")
 
@@ -48,7 +45,7 @@ def test_an_existing_but_empty_app_account_is_funded_once():
 def test_a_refused_allocation_is_reported_not_hidden():
     svc = _svc()
     svc.allocate = MagicMock(return_value={"success": False, "message": "insufficient funds"})
-    with patch.object(svc, "_account_exists", return_value=False):
+    with patch.object(svc, "_already_allocated", return_value=False):
         result = svc.install_app_account("empyre", 100_000, pool="zoid6_bank")
     assert result["success"] is False
     assert "insufficient funds" in result["message"]
