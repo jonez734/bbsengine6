@@ -226,7 +226,7 @@ class BankService:
                     "where a.moniker = %s and t.transactiontype = 'allocate_in' and t.description = %s)",
                     (account, reason),
                 )
-                return bool(cur.fetchone()[0])
+                return bool(cur.fetchone()["exists"])
 
     def allocate(self, from_bank: str, to_bank: str, amount: int, reason: str, **kwargs) -> Dict[str, Any]:
         """Move ``amount`` from one bank account to another, atomically. For install code only.

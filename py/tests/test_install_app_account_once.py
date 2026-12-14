@@ -40,7 +40,7 @@ def test_the_marker_is_the_install_allocation_row_for_that_account_and_reason():
     svc = _svc()
     conn = MagicMock()
     cur = MagicMock()
-    cur.fetchone.return_value = (True,)
+    cur.fetchone.return_value = {"exists": True}
     conn.cursor.return_value.__enter__.return_value = cur
     assert svc._already_allocated("empyre_bank", "empyre install", conn=conn) is True
     sql = cur.execute.call_args.args[0]
@@ -55,3 +55,14 @@ def test_no_balance_is_consulted_to_decide_whether_to_fund():
          patch.object(svc, "_account_exists", side_effect=AssertionError("existence must not decide")):
         result = svc.install_app_account("empyre", 100_000, pool="zoid6_bank", conn=MagicMock())
     assert result["skipped"] is True
+
+
+@pytest.mark.unit
+def test_the_marker_reads_the_named_column_from_a_dict_row():
+    """database.cursor returns dict rows by default; the marker must read 'exists', not row[0]."""
+    svc = _svc()
+    conn = MagicMock()
+    cur = MagicMock()
+    cur.fetchone.return_value = {"exists": True}
+    conn.cursor.return_value.__enter__.return_value = cur
+    assert svc._already_allocated("empyre_bank", "empyre install", conn=conn) is True
