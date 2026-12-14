@@ -190,8 +190,10 @@ class BankService:
                 cur.execute("SELECT 1 FROM bank.__account WHERE moniker = %s", (name,))
                 return cur.fetchone() is not None
 
-    def install_app_account(self, app: str, amount: int, *, pool: str = "zoid6_bank", **kwargs) -> Dict[str, Any]:
+    def install_app_account(self, app: str, amount: int, *, pool: str, **kwargs) -> Dict[str, Any]:
         """Fund ``<app>_bank`` from ``pool`` with ``amount``, once. Install code only.
+
+        ``pool`` is required: each game names its own pool (empyre and casino pass zoid6_bank explicitly).
 
         If the app account already holds a balance, nothing is moved and the result is ``skipped``. This is what makes
         ``<app> --install`` safe to run again. The move itself is ``allocate``, so it is atomic and written as
