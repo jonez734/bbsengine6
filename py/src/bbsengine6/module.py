@@ -470,6 +470,32 @@ def register(
     _register_module(name, module_path, version, apis)
 
 
+_CALLBACKS = ("init", "access", "buildargs", "main")
+
+
+def register_steps(package: str, steps, version: str) -> None:
+    """Register a fixed, ordered set of runmodule steps and require registration.
+
+    Each step is ``<package>.<step>``; its four callbacks (init, access, buildargs, main) are read from that module and
+    registered under the prefixed name. Every step is checked for its callbacks before any is registered, so a
+    half-registered set is never left behind. Turns the registration gate on, so runmodule refuses an unregistered step.
+    The names come from the caller's fixed list in code, never from input.
+    """
+    import importlib
+
+    resolved = []
+    for step in steps:
+        path = f"{package}.{step}"
+        m = importlib.import_module(path)
+        missing = [c for c in _CALLBACKS if not callable(getattr(m, c, None))]
+        if missing:
+            raise ValueError(f"{path} is missing callback(s): {', '.join(missing)}")
+        resolved.append((f"{package}.{step}", path, {c: getattr(m, c) for c in _CALLBACKS}))
+    for name, path, apis in resolved:
+        _register_module(name, path, version, apis)
+    set_require_registration(True)
+
+
 def unregister(name: str) -> None:
     """Remove module registration. Thread-safe."""
     _unregister_module(name)
