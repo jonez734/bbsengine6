@@ -146,3 +146,24 @@ def has_pool(args: Any, pool: str, **kwargs: Any) -> bool:
         raise ValueError("has_pool needs a pool account name")
     row = Account(args).get(pool, **kwargs)
     return row is not None and int(row["balance"]) > 0
+
+
+def set_currency_guarded(args: Any, conn: Any, accounts, currency: str) -> Dict[str, Any]:
+    """Set each named account to ``currency``, changing only the accounts that differ. On the caller's ``conn``.
+
+    Generic: the caller names the accounts and the currency. Nothing is committed here; the caller owns the transaction,
+    so an install that fails later undoes this with the rest. An unknown currency is refused before any write.
+    """
+    if currency not in Account.CURRENCIES:
+        raise ValueError(f"unknown currency {currency!r}; expected one of {Account.CURRENCIES}")
+    names = list(accounts)
+    changed = 0
+    if names:
+        with conn.cursor() as cur:
+            for name in names:
+                cur.execute(
+                    "UPDATE bank.__account SET currency = %s WHERE moniker = %s AND currency <> %s",
+                    (currency, name, currency),
+                )
+                changed += cur.rowcount
+    return {"success": True, "currency": currency, "accounts": len(names), "changed": changed}
