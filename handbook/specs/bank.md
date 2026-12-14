@@ -34,6 +34,29 @@ Conversion between currencies is not in the ledger. The credit-to-coin rate used
 | `transfer` | no, creates a request | Needs `approve_transfer`. Never moves tokens by itself. |
 | `exchange` | yes, two accounts | Converts between credits and tokens at a fixed ratio, in one transaction. |
 
+### Install funding: `install_app_account`
+
+```
+BankService.install_app_account(app, amount, *, pool, **kwargs)
+```
+
+Funds `<app>_bank` from `pool` with `amount`, once. `pool` is required: each game names its own pool, and the
+bank names none. Install code only; a game's runtime does not call it.
+
+- **Funded once, by ledger.** The marker is the install's allocation row for that account: a `__transaction` on
+  `<app>_bank` with `transactiontype = 'allocate_in'` and a description `allocate from <pool>: <app> install`.
+  If that row exists, the call returns `skipped` and moves nothing, whatever the balance is.
+- **The balance is not a target.** An app spends from its account (shop floats, the sawmill), so a low balance is not
+  a shortfall. Topping up to the allocation re-draws the pool and creates money on every rerun. This is the rule the
+  earlier "fund to the balance" version broke.
+- A missing or empty account with no marker is funded with the full `amount`.
+- A refused allocation is reported with its message, not hidden.
+- `allocate` writes both legs in one transaction: `allocate_out` on the pool and `allocate_in` on the receiving
+  account, with the descriptions above. The marker matches the receiving leg's description.
+
+The pool itself follows the same rule in zoid6 (`zoid6 --install`): it is issued once, marked by its `issue` row
+with the description `zoid6 install: initial pool`, and a drawn-down pool is not re-issued.
+
 ### `exchange`
 
 ```
