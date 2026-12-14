@@ -9,8 +9,10 @@ A shop is named by its moniker. Nothing in `bbsengine6.shop` names a shop, so an
 
 - `shop.__shop`: one row per shop. Columns that matter here: `moniker` (primary key), `bankaccount` (references
   `bank.__account`), `ownermoniker` (references `engine.__member`, null when unowned), `status`, `modulepath`,
-  `dateupdated`.
-- `shop.shop`: the view over the table, with `dateupdatedlocal` in the viewer's timezone.
+  `datecreated` (when the shop was created), `dateupdated`.
+- `shop.shop`: the view over the table, with `datecreatedlocal` and `dateupdatedlocal` in the viewer's timezone.
+  A table created before `datecreated` existed is brought up to date by `checkbank` on install, which backfills
+  `datecreated` from `dateupdated`. That backfill is an approximation; the true creation time was not recorded.
 
 ## Items and stock
 
@@ -49,6 +51,18 @@ Restock is not a purchase: it takes no price from the player and is never scaled
 - `bbsengine6.shop.stock`: `count`, `lock` (row lock for update), `check` and `apply`. A player's buy (`delta > 0`) takes
   stock out of the shop. `apply` and `check` are called under `lock`.
 - `bbsengine6.shop.restock`: `add(conn, shop, item, count, sysop)`. Sysop only; takes no coins.
+- `bbsengine6.shop.lib`: `ShopRecord` (a dataclass: moniker, bankaccount, modulepath, ownermoniker, status, datecreated,
+  dateupdated; validates a non-empty moniker and bank account, and a status of `open` or `closed`) and
+  `ensure_shop(conn, moniker, bankaccount, modulepath, ownermoniker=None)`. `ensure_shop` checks the bank account on the
+  caller's connection before it writes the shop row, and refuses with a message if the account is missing. It never
+  creates the account and never commits.
+- `bbsengine6.shop.items`: `ensure_items(args, conn, shop, items)`. Writes any shop's items and stock with on-conflict
+  nothing, on the caller's connection. A negative stock is refused before any write; a failed write raises. Items carry
+  no hotkey.
+- `bbsengine6.shop.trade`: `buy` and `sell` for any shop by moniker. The shop's side only: reads the item's price under
+  the stock lock (`price` for a buy, `buyprice` for a sell), refuses a price that moved since the player confirmed
+  (`TradeRefused` with `price_changed`), checks and moves stock, then calls the caller's coin leg. A refused leg leaves
+  stock unchanged. The coin movement belongs to the game.
 - `bbsengine6.shop.office`: `office_main(args, shop=, player=, member_table=)`. R restock (sysop), L ledger, I inventory,
   O owner (sysop), X back. The owner's completer draws from `member_table`, which defaults to `engine.__member`. A game
   passes its own player table, so bbsengine6 names no game table.
