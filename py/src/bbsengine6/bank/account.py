@@ -74,13 +74,12 @@ class Account:
         return int(account["balance"]) if account else 0
 
     def update_balance(self, moniker: str, new_balance: int) -> bool:
-        """Update account balance."""
-        with database.connect(self.args) as conn, database.cursor(conn) as cur:
-            cur.execute(
-                "UPDATE bank.__account SET balance = %s WHERE moniker = %s",
-                (new_balance, moniker)
-            )
-            return cur.rowcount > 0
+        """Update account balance. True when an account with that moniker exists and was written."""
+        with database.connect(self.args) as conn:
+            if not self.get(moniker, conn=conn):
+                return False
+            return database.update(self.args, "bank.__account", None, {"balance": new_balance},
+                                   conn=conn, where={"moniker": moniker}, raise_on_error=True) is True
 
     # The currencies a bank account may hold. credits is the bank default and zoid6's pool; coins is the empyre currency;
     # tokens is casino's.
@@ -91,13 +90,12 @@ class Account:
         currency before writing."""
         if currency not in self.CURRENCIES:
             raise ValueError(f"unknown currency {currency!r}; expected one of {self.CURRENCIES}")
-        with database.connect(self.args) as conn, database.cursor(conn) as cur:
-            cur.execute(
-                "UPDATE bank.__account SET currency = %s WHERE moniker = %s AND currency <> %s",
-                (currency, moniker, currency),
-            )
+        with database.connect(self.args) as conn:
+            changed = database.update(self.args, "bank.__account", None, {"currency": currency},
+                                      conn=conn, commit=False, where={"moniker": moniker},
+                                      where_not={"currency": currency}, raise_on_error=True)
             conn.commit()
-            return {"success": True, "moniker": moniker, "currency": currency, "changed": cur.rowcount}
+            return {"success": True, "moniker": moniker, "currency": currency, "changed": 1 if changed else 0}
 
     def update_settings(self, moniker: str, **settings) -> Optional[Dict[str, Any]]:
         """Update account settings (minbalance, maxtransfer, attrs)."""
