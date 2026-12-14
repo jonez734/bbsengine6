@@ -87,6 +87,20 @@ def _ensure_zoid6_owner(args, conn):
         raise
 
 
+
+def _upgrade_shop_datecreated(args, conn) -> bool:
+    """Add shop.__shop.datecreated to a table created before the column existed. Installs skip a class that already exists,
+    so a new column never reaches a live table without this step. Idempotent: nothing runs when the column is present."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select column_name from information_schema.columns "
+            "where table_schema = 'shop' and table_name = '__shop' and column_name = 'datecreated'"
+        )
+        present = cur.fetchone() is not None
+    if present:
+        return True
+    return database.importsql(args, "migrate_shop_datecreated.sql", conn=conn) is not False
+
 def main(args, **kwargs):
     conn = kwargs.get("conn", None)
     pool = kwargs.get("pool", None)
@@ -105,6 +119,10 @@ def main(args, **kwargs):
 
     if failcount == 0:
         _ensure_zoid6_owner(args, conn)
+
+    if _upgrade_shop_datecreated(args, conn) is False:
+        lib.hr(1)
+        return False
 
     lib.hr(failcount)
     if failcount > 0:
