@@ -66,3 +66,17 @@ def test_the_marker_reads_the_named_column_from_a_dict_row():
     cur.fetchone.return_value = {"exists": True}
     conn.cursor.return_value.__enter__.return_value = cur
     assert svc._already_allocated("empyre_bank", "empyre install", conn=conn) is True
+
+
+@pytest.mark.unit
+def test_the_marker_matches_the_description_allocate_actually_writes():
+    """allocate writes 'allocate from <pool>: <reason>' on the receiving account. The marker must match that text, or every
+    rerun funds the app again. This is the bug that moved 100,000 on the second live run."""
+    svc = _svc()
+    conn = MagicMock()
+    cur = MagicMock()
+    cur.fetchone.return_value = {"exists": True}
+    conn.cursor.return_value.__enter__.return_value = cur
+    svc._already_allocated("empyre_bank", "empyre install", conn=conn)
+    params = cur.execute.call_args.args[1]
+    assert params == ("empyre_bank", "allocate from %: empyre install")

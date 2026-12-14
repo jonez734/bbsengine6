@@ -223,8 +223,8 @@ class BankService:
             with database.cursor(conn) as cur:
                 cur.execute(
                     "select exists (select 1 from bank.__transaction t join bank.__account a on a.id = t.accountid "
-                    "where a.moniker = %s and t.transactiontype = 'allocate_in' and t.description = %s)",
-                    (account, reason),
+                    "where a.moniker = %s and t.transactiontype = 'allocate_in' and t.description like %s)",
+                    (account, f"allocate from %: {reason}"),
                 )
                 return bool(cur.fetchone()["exists"])
 
