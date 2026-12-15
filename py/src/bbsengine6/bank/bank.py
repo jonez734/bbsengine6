@@ -249,7 +249,7 @@ class BankService:
 
         def _work(cur: Any) -> Dict[str, Any]:
             cur.execute(
-                "SELECT id, moniker, balance FROM bank.__account "
+                "SELECT id, moniker, balance, currency FROM bank.__account "
                 "WHERE moniker IN (%s, %s) ORDER BY id FOR UPDATE",
                 (from_bank, to_bank),
             )
@@ -259,6 +259,11 @@ class BankService:
             if to_bank not in rows:
                 return {"success": False, "message": f"no bank account named {to_bank}"}
             src, dst = rows[from_bank], rows[to_bank]
+            if src["currency"] != dst["currency"]:
+                return {
+                    "success": False,
+                    "message": f"cannot allocate across currencies ({src['currency']} to {dst['currency']}); use exchange",
+                }
             if int(src["balance"]) < amount:
                 return {"success": False, "message": "insufficient funds"}
 

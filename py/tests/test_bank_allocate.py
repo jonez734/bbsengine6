@@ -28,10 +28,10 @@ class FakeCursor:
     def execute(self, sql, params=None):
         self.executed.append((str(sql), params))
         text = str(sql)
-        if "SELECT id, moniker, balance FROM bank.__account" in text:
+        if "SELECT id, moniker, balance, currency FROM bank.__account" in text:
             wanted = [m for m in params if isinstance(m, str)]
             self._last = [
-                {"id": v["id"], "moniker": k, "balance": v["balance"]}
+                {"id": v["id"], "moniker": k, "balance": v["balance"], "currency": v.get("currency", "credits")}
                 for k, v in self.accounts.items()
                 if k in wanted
             ]
@@ -160,3 +160,30 @@ def test_a_successful_allocation_commits_and_a_refusal_rolls_back():
     bad_accounts = {"zoid6_bank": {"id": 1, "balance": 5}, "empyre_bank": {"id": 2, "balance": 0}}
     _, bad_cursor = _run(bad_accounts, from_bank="zoid6_bank", to_bank="empyre_bank", amount=10, reason="install")
     assert bad_cursor.conn.rolled_back is True and bad_cursor.conn.committed is False
+
+
+@pytest.mark.unit
+def test_cross_currency_allocation_is_refused_before_any_balance_or_ledger_write():
+    accounts = {
+        "empyre_bank": {"id": 1, "balance": 500, "currency": "coins"},
+        "casino_bank": {"id": 2, "balance": 0, "currency": "tokens"},
+    }
+    result, cursor = _run(accounts, from_bank="empyre_bank", to_bank="casino_bank", amount=100, reason="sysop allocation")
+    assert result["success"] is False
+    assert "currenc" in result["message"].lower()
+    assert accounts["empyre_bank"]["balance"] == 500
+    assert accounts["casino_bank"]["balance"] == 0
+    assert not any("UPDATE bank.__account" in s or "INSERT INTO bank.__transaction" in s for s, _ in cursor.executed)
+    assert cursor.conn.rolled_back is True and cursor.conn.committed is False
+
+
+@pytest.mark.unit
+def test_same_currency_allocation_is_still_allowed():
+    accounts = {
+        "zoid6_bank": {"id": 1, "balance": 500, "currency": "credits"},
+        "member_bank": {"id": 2, "balance": 0, "currency": "credits"},
+    }
+    result, cursor = _run(accounts, from_bank="zoid6_bank", to_bank="member_bank", amount=100, reason="sysop allocation")
+    assert result["success"] is True
+    assert accounts["zoid6_bank"]["balance"] == 400
+    assert accounts["member_bank"]["balance"] == 100

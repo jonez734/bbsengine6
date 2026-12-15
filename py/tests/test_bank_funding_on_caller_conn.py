@@ -70,7 +70,7 @@ def test_get_balance_without_a_conn_is_unchanged_for_callers():
 @pytest.mark.unit
 def test_allocate_runs_its_locks_transfer_and_ledger_on_the_passed_conn():
     conn, cur = _conn([
-        [{"id": 1, "moniker": "zoid6_bank", "balance": 1000}, {"id": 2, "moniker": "empyre_bank", "balance": 0}],
+        [{"id": 1, "moniker": "zoid6_bank", "balance": 1000, "currency": "credits"}, {"id": 2, "moniker": "empyre_bank", "balance": 0, "currency": "credits"}],
         {"balance": 900},
         {"balance": 100},
     ])
@@ -89,7 +89,7 @@ def test_allocate_runs_its_locks_transfer_and_ledger_on_the_passed_conn():
 def test_allocate_without_a_conn_still_commits_its_own_session():
     """A caller with no session gets the old behaviour: allocate takes its own session and commits it."""
     conn, cur = _conn([
-        [{"id": 1, "moniker": "zoid6_bank", "balance": 1000}, {"id": 2, "moniker": "empyre_bank", "balance": 0}],
+        [{"id": 1, "moniker": "zoid6_bank", "balance": 1000, "currency": "credits"}, {"id": 2, "moniker": "empyre_bank", "balance": 0, "currency": "credits"}],
         {"balance": 900},
         {"balance": 100},
     ])
