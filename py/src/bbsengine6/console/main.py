@@ -121,8 +121,8 @@ def main(args, **kwargs):
                 io.echo("{var:optioncolor}[M]{var:labelcolor} Members")
                 io.echo("{var:optioncolor}[S]{var:labelcolor} Sessions")
                 io.echo("{var:optioncolor}[A]{var:labelcolor} Approvals")
+                io.echo("{var:optioncolor}[B]{var:labelcolor} Bank")
                 if issysop(args, conn=conn):
-                    io.echo("{var:optioncolor}[B]{var:labelcolor} Bank")
                     io.echo("{var:optioncolor}[K]{var:labelcolor} Migrate data roles to NOLOGIN")
                 io.echo("{f6}{var:optioncolor}[X]{var:labelcolor} Exit{f6}")
                 ch = io.inputchoice(
@@ -146,13 +146,10 @@ def main(args, **kwargs):
                     io.echo("Member Approval")
                     lib.runmodule(args, "memberapproval", pool=pool, **kwargs)
                 elif ch == "B":
-                    if not issysop(args, conn=conn):
-                        io.echo("sysop only.", level="error")
-                        continue
                     io.echo("Bank")
-                    from .bank import issue_screen
+                    from .bank import bank_screen
 
-                    issue_screen(args, pool=pool, conn=conn, **kwargs)
+                    bank_screen(args, pool=pool, conn=conn, **kwargs)
                     continue
                 elif ch == "K":
                     if not issysop(args, conn=conn):
