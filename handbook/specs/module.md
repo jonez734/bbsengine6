@@ -267,6 +267,24 @@ older call sites).
 `found`, and optional `reason` fields. It is constructed by
 `_check_func_signature` and surfaced through `io.echo(..., level="debug")`.
 
+## Running a module from another package
+
+A game's runmodule names its own package by default. To run a module that lives in another package (for example
+bbsengine6's generic shop office from empyre), pass `packagename=` to the game's runmodule:
+
+    libempyre.runmodule(args, "shop.office", packagename="bbsengine6", shop="ironworks", player=player, pool=pool)
+
+Rules:
+
+- The name is the module's path inside `packagename`. The full module is `packagename + "." + name`.
+- Call the game's runmodule directly. A wrapper that adds its own prefix (for example a town wrapper that prepends
+  `town.`) changes the name and drops `packagename`, so the module is looked up under the wrong package and the call is
+  refused.
+- The module's four callbacks are checked as for any module. A `buildargs` that references a name it never imported
+  raises, and `runmodule` returns `False`; the caller should show the refusal reason, not only "unable to run".
+- Keyword arguments are forwarded to the callbacks. Debug output names the keywords only, never their values, since a
+  connection or pool is an object.
+
 ## How the console loads modules
 
 `bbsengine6.console.lib.runmodule(args, submodule, *, package="bbsengine6.console", **kwargs)`
