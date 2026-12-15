@@ -63,11 +63,25 @@ Restock is not a purchase: it takes no price from the player and is never scaled
   the stock lock (`price` for a buy, `buyprice` for a sell), refuses a price that moved since the player confirmed
   (`TradeRefused` with `price_changed`), checks and moves stock, then calls the caller's coin leg. A refused leg leaves
   stock unchanged. The coin movement belongs to the game.
-- `bbsengine6.shop.office`: `office_main(args, shop=, player=, member_table=)`. R restock (sysop), L ledger, I inventory,
+- `bbsengine6.shop.office`: a runmodule module (`init`, `access`, `buildargs`, `main`). Run it with
+  `runmodule(args, "shop.office", packagename="bbsengine6", shop=, player=, pool=)`. `main(args, shop=, player=, member_table=)`.
+  `buildargs` returns `None`: the office takes no command-line arguments. R restock (sysop), L ledger, I inventory,
   O owner (sysop), X back. The owner's completer draws from `member_table`, which defaults to `engine.__member`. A game
   passes its own player table, so bbsengine6 names no game table.
 
 All three take a connection from the caller, accept dict or tuple rows, and leave commit to the caller.
+
+## Menu layer (a game's menu over the generic office)
+
+A game's menu does not re-implement the office. It calls the generic office through one function, names its own shop,
+and reports a refusal. The Iron Works does this in `run_office` (empyre `town/ironworks/string_menu.py`):
+
+    res = runmodule(args, "shop.office", packagename="bbsengine6", shop="ironworks", player=player, pool=pool)
+    if res is not True:
+        show the refusal reason from the module check
+
+To give another shop an office, paste the function with that shop's moniker. See `module.md` (Running a module from
+another package) for the naming rule.
 
 ## Owner
 
