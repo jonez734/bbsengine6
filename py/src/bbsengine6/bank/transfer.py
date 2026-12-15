@@ -15,6 +15,7 @@ class Transfer:
         to_moniker: str,
         amount: int,
         requested_by: str,
+        **kwargs,
     ) -> Dict[str, Any]:
         """Create a pending transfer request."""
         if from_moniker == to_moniker:
@@ -23,9 +24,9 @@ class Transfer:
         if amount <= 0:
             return {"success": False, "message": "Amount must be positive"}
 
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
-                cur.execute("SELECT id, balance, maxtransfer FROM bank.__account WHERE moniker = %s", (from_moniker,))
+                cur.execute("SELECT id, balance, maxtransfer, currency FROM bank.__account WHERE moniker = %s", (from_moniker,))
                 from_row = cur.fetchone()
                 if not from_row:
                     return {"success": False, "message": "Source account not found"}
@@ -36,10 +37,12 @@ class Transfer:
                 if amount > from_row["maxtransfer"]:
                     return {"success": False, "message": f"Amount exceeds max transfer limit: {from_row['maxtransfer']}"}
 
-                cur.execute("SELECT id FROM bank.__account WHERE moniker = %s", (to_moniker,))
+                cur.execute("SELECT id, currency FROM bank.__account WHERE moniker = %s", (to_moniker,))
                 to_row = cur.fetchone()
                 if not to_row:
                     return {"success": False, "message": "Destination account not found"}
+                if from_row["currency"] != to_row["currency"]:
+                    return {"success": False, "message": "cannot transfer across currencies; use exchange"}
 
                 cur.execute(
                     """INSERT INTO bank.__transfer (fromaccountid, toaccountid, amount, requestedby, status)
@@ -55,14 +58,14 @@ class Transfer:
                     "transfer_id": row["id"],
                 }
 
-    def approve(self, transfer_id: int, responded_by: str) -> Dict[str, Any]:
+    def approve(self, transfer_id: int, responded_by: str, **kwargs) -> Dict[str, Any]:
         """Approve a pending transfer.
 
         Performed in a single transaction with SELECT ... FOR UPDATE on both
         account rows so concurrent approvals cannot double-spend. Responders
         may not approve their own transfer request.
         """
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
                 cur.execute(
                     "SELECT * FROM bank.__transfer WHERE id = %s AND status = 'pending'",
@@ -81,13 +84,15 @@ class Transfer:
                 to_id = int(row["toaccountid"])
                 first, second = (from_id, to_id) if from_id < to_id else (to_id, from_id)
                 cur.execute(
-                    "SELECT id, moniker, balance FROM bank.__account WHERE id IN (%s, %s) ORDER BY id FOR UPDATE",
+                    "SELECT id, moniker, balance, currency FROM bank.__account WHERE id IN (%s, %s) ORDER BY id FOR UPDATE",
                     (first, second),
                 )
                 accounts = {r["id"]: r for r in cur.fetchall()}
                 from_acc = accounts[from_id]
                 to_acc = accounts[to_id]
                 amount = int(row["amount"])
+                if from_acc["currency"] != to_acc["currency"]:
+                    return {"success": False, "message": "cannot approve a transfer across currencies; use exchange"}
 
                 if int(from_acc["balance"]) < amount:
                     cur.execute(
@@ -149,9 +154,9 @@ class Transfer:
                     "to_balance": int(row_to["balance"]),
                 }
 
-    def reject(self, transfer_id: int, responded_by: str) -> Dict[str, Any]:
+    def reject(self, transfer_id: int, responded_by: str, **kwargs) -> Dict[str, Any]:
         """Reject a pending transfer."""
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
                 cur.execute(
                     "SELECT * FROM bank.__transfer WHERE id = %s AND status = 'pending'",
@@ -168,9 +173,9 @@ class Transfer:
 
                 return {"success": True, "message": f"Transfer {transfer_id} rejected"}
 
-    def get_pending(self, moniker: str = "", is_sysop: bool = False) -> List[Dict[str, Any]]:
+    def get_pending(self, moniker: str = "", is_sysop: bool = False, **kwargs) -> List[Dict[str, Any]]:
         """Get pending transfers."""
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
                 if is_sysop:
                     cur.execute(

@@ -133,7 +133,8 @@ class BankService:
             "new_balance": new_balance,
         }
 
-    def issue(self, app: str, amount: int, reason: str, *, sysop: bool) -> Dict[str, Any]:
+    def issue(self, app: str, amount: int, reason: str, *, sysop: bool, member_moniker: str | None = None,
+              **kwargs) -> Dict[str, Any]:
         """Print money into ``<app>_bank``: sysop-only, unlimited, reason required, existing accounts only.
 
         ``"_bank"`` is added here, so callers name the app (``"zoid6"``), not the account. An unknown app is refused and
@@ -167,17 +168,19 @@ class BankService:
                 """INSERT INTO bank.__transaction
                    (accountid, amount, transactiontype, description, membermoniker)
                    VALUES (%s, %s, 'issue', %s, %s)""",
-                (row["id"], amount, reason, account),
+                (row["id"], amount, reason, member_moniker or account),
             )
             return {"success": True, "message": f"Issued {amount} to {account}", "new_balance": new_balance}
 
-        with database.connect(self.args) as conn:
+        caller_owns = kwargs.get("conn") is not None
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
                 outcome = _work(cur)
-            if outcome.get("success"):
-                conn.commit()
-            else:
-                conn.rollback()
+            if not caller_owns:
+                if outcome.get("success"):
+                    conn.commit()
+                else:
+                    conn.rollback()
         if outcome.get("success"):
             logentry(reason, module="bank", action="issue", moniker=account, amount=amount)
         return outcome
@@ -319,6 +322,7 @@ class BankService:
         to: str,
         ratio: tuple,
         token_moniker: str,
+        **kwargs,
     ) -> Dict[str, Any]:
         """Convert ``amount`` between credits and tokens at ``ratio`` = (num, den) tokens per den credits, in one transaction.
 
@@ -352,21 +356,20 @@ class BankService:
 
         def _work(conn: Any) -> Dict[str, Any]:
             with database.cursor(conn) as cur:
+                # Lock both existing accounts in ascending id order so opposing exchanges cannot deadlock. The screen
+                # selects existing accounts; exchange must not invent one or silently apply a default currency.
                 cur.execute(
-                    "INSERT INTO bank.__account (moniker, balance) VALUES (%s, 0), (%s, 0) "
-                    "ON CONFLICT (moniker) DO NOTHING",
-                    (out_side, in_side),
-                )
-                # Lock both rows in ascending id order so opposing exchanges cannot deadlock.
-                cur.execute(
-                    "SELECT id, moniker, balance FROM bank.__account "
+                    "SELECT id, moniker, balance, currency FROM bank.__account "
                     "WHERE moniker IN (%s, %s) ORDER BY id FOR UPDATE",
                     (out_side, in_side),
                 )
                 rows = {r["moniker"]: r for r in cur.fetchall()}
                 if out_side not in rows or in_side not in rows:
-                    raise RuntimeError("exchange account missing after upsert")
+                    return {"success": False, "message": "exchange account not found"}
                 out_row, in_row = rows[out_side], rows[in_side]
+                expected_out, expected_in = (("credits", "tokens") if to == "tokens" else ("tokens", "credits"))
+                if out_row["currency"] != expected_out or in_row["currency"] != expected_in:
+                    return {"success": False, "message": f"exchange requires {expected_out} to {expected_in} accounts"}
                 if out_row["balance"] < amount:
                     return {"success": False, "message": "Insufficient funds"}
 
@@ -391,7 +394,7 @@ class BankService:
                 )
                 return {"success": True, "out_new": out_new, "in_new": in_new}
 
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             outcome = _work(conn)
         if not outcome.get("success"):
             return outcome
@@ -511,9 +514,10 @@ class BankService:
         to_moniker: str,
         amount: int,
         requested_by: str,
+        **kwargs,
     ) -> Dict[str, Any]:
         """Create a transfer request."""
-        result = self.transfer_obj.create(from_moniker, to_moniker, amount, requested_by)
+        result = self.transfer_obj.create(from_moniker, to_moniker, amount, requested_by, **kwargs)
 
         if result.get("success"):
             logentry(
@@ -538,9 +542,9 @@ class BankService:
 
         return result
 
-    def approve_transfer(self, transfer_id: int, responded_by: str) -> Dict[str, Any]:
+    def approve_transfer(self, transfer_id: int, responded_by: str, **kwargs) -> Dict[str, Any]:
         """Approve a transfer."""
-        result = self.transfer_obj.approve(transfer_id, responded_by)
+        result = self.transfer_obj.approve(transfer_id, responded_by, **kwargs)
 
         if result.get("success"):
             logentry(
@@ -565,9 +569,9 @@ class BankService:
 
         return result
 
-    def reject_transfer(self, transfer_id: int, responded_by: str) -> Dict[str, Any]:
+    def reject_transfer(self, transfer_id: int, responded_by: str, **kwargs) -> Dict[str, Any]:
         """Reject a transfer."""
-        result = self.transfer_obj.reject(transfer_id, responded_by)
+        result = self.transfer_obj.reject(transfer_id, responded_by, **kwargs)
 
         if result.get("success"):
             logentry(
@@ -589,13 +593,13 @@ class BankService:
 
         return result
 
-    def get_history(self, moniker: str, limit: int = 50) -> List[Dict[str, Any]]:
-        """Get transaction history."""
-        return self.transaction.get_history(moniker, limit)
+    def get_history(self, moniker: str, limit: int = 50, **kwargs) -> List[Dict[str, Any]]:
+        """Get transaction history; a passed conn is reused by the read."""
+        return self.transaction.get_history(moniker, limit, **kwargs)
 
-    def get_pending_transfers(self, moniker: str = "", is_sysop: bool = False) -> List[Dict[str, Any]]:
-        """Get pending transfers."""
-        return self.transfer_obj.get_pending(moniker, is_sysop)
+    def get_pending_transfers(self, moniker: str = "", is_sysop: bool = False, **kwargs) -> List[Dict[str, Any]]:
+        """Get pending transfers; a passed conn is reused by the read."""
+        return self.transfer_obj.get_pending(moniker, is_sysop, **kwargs)
 
     def list_all(self) -> List[Dict[str, Any]]:
         """List all accounts with balances."""

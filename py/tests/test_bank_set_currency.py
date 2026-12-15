@@ -35,3 +35,24 @@ def test_set_currency_refuses_an_unknown_currency_before_writing():
     acct.args = MagicMock()
     with pytest.raises(ValueError):
         acct.set_currency("casino_bank", "gold")
+
+
+def test_bank_default_currency_is_credits():
+    assert account_mod.DEFAULT_CURRENCY == "credits"
+    assert account_mod.Account.DEFAULT_CURRENCY == "credits"
+
+
+def test_set_currency_uses_a_passed_conn_and_leaves_commit_to_the_caller():
+    acct = account_mod.Account.__new__(account_mod.Account)
+    acct.args = MagicMock()
+    conn = MagicMock()
+    cur = MagicMock()
+    cur.fetchone.return_value = {"id": 7, "moniker": "casino_bank", "balance": 10,
+                                 "minbalance": 0, "maxtransfer": 1000, "attrs": {},
+                                 "created": None, "currency": "credits"}
+    conn.cursor.return_value.__enter__.return_value = cur
+    with patch.object(account_mod.database, "update", return_value=True) as upd:
+        result = acct.set_currency("casino_bank", "tokens", conn=conn)
+    assert result["success"] is True
+    assert upd.call_args.kwargs.get("conn") is conn
+    conn.commit.assert_not_called()

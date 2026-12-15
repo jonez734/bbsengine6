@@ -2,9 +2,13 @@ from typing import Any, Dict, Optional
 
 from bbsengine6 import database
 
+DEFAULT_CURRENCY = "credits"
+
 
 class Account:
     """Bank account for a member."""
+
+    DEFAULT_CURRENCY = DEFAULT_CURRENCY
 
     def __init__(self, args: Any):
         self.args = args
@@ -81,29 +85,34 @@ class Account:
             return database.update(self.args, "bank.__account", None, {"balance": new_balance},
                                    conn=conn, where={"moniker": moniker}, raise_on_error=True) is True
 
-    # The currencies a bank account may hold. credits is the bank default and zoid6's pool; coins is the empyre currency;
-    # tokens is casino's.
+    # The currencies the bank supports. The schema default is DEFAULT_CURRENCY.
     CURRENCIES = ("credits", "coins", "tokens")
 
-    def set_currency(self, moniker: str, currency: str) -> Dict[str, Any]:
+    def set_currency(self, moniker: str, currency: str, **kwargs) -> Dict[str, Any]:
         """Set one account's currency. Idempotent: an account already in ``currency`` is left alone. Refuses an unknown
-        currency before writing."""
+        currency before writing. A caller-supplied ``conn`` is used as-is and is never committed here."""
         if currency not in self.CURRENCIES:
             raise ValueError(f"unknown currency {currency!r}; expected one of {self.CURRENCIES}")
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
+            account = self.get(moniker, conn=conn)
+            if account is None:
+                return {"success": False, "moniker": moniker, "currency": currency, "changed": 0,
+                        "message": "account not found"}
             changed = database.update(self.args, "bank.__account", None, {"currency": currency},
                                       conn=conn, commit=False, where={"moniker": moniker},
                                       where_not={"currency": currency}, raise_on_error=True)
-            conn.commit()
-            return {"success": True, "moniker": moniker, "currency": currency, "changed": 1 if changed else 0}
+            return {"success": True, "moniker": moniker, "currency": currency,
+                    "changed": 1 if changed and account["currency"] != currency else 0}
 
     def update_settings(self, moniker: str, **settings) -> Optional[Dict[str, Any]]:
-        """Update account settings (minbalance, maxtransfer, attrs)."""
+        """Update account settings (minbalance, maxtransfer, attrs). A passed conn is used and left to its caller."""
+        connection_kwargs = {key: settings.pop(key) for key in list(settings)
+                             if key in ("conn", "pool", "auto_commit")}
         allowed = {"minbalance", "maxtransfer", "attrs"}
         updates = {k: v for k, v in settings.items() if k in allowed}
 
         if not updates:
-            return self.get(moniker)
+            return self.get(moniker, **connection_kwargs)
 
         set_clauses = []
         values = []
@@ -113,7 +122,7 @@ class Account:
 
         values.append(moniker)
 
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **connection_kwargs) as conn:
             with database.cursor(conn) as cur:
                 sql = f"UPDATE bank.__account SET {', '.join(set_clauses)} WHERE moniker = %s RETURNING *"
                 cur.execute(sql, values)
@@ -131,6 +140,7 @@ class Account:
             "maxtransfer": int(row["maxtransfer"]) if row["maxtransfer"] else 1000,
             "attrs": row["attrs"] or {},
             "created": row["created"],
+            "currency": row.get("currency", "credits"),
         }
 
 

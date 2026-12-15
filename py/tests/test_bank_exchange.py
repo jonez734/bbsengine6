@@ -47,7 +47,9 @@ def accounts(bank, test_args):
     with database.connect(test_args) as c:
         with database.cursor(c) as cur:
             cur.execute("update bank.__account set balance = 100 where moniker = %s", (coin,))
+            cur.execute("update bank.__account set currency = 'credits' where moniker = %s", (coin,))
             cur.execute("update bank.__account set balance = 0 where moniker = %s", (token,))
+            cur.execute("update bank.__account set currency = 'tokens' where moniker = %s", (token,))
         c.commit()
     yield coin, token
     with database.connect(test_args) as c:
@@ -91,6 +93,18 @@ class TestRefusals:
         before = (_balance(bank, coin), _balance(bank, token))
         result = bank.exchange(token, 10_000, to="credits", ratio=(1, 1), token_moniker=coin)
         assert result["success"] is False
+        assert (_balance(bank, coin), _balance(bank, token)) == before
+
+    def test_accounts_with_wrong_currency_metadata_are_refused(self, bank, accounts, test_args):
+        coin, token = accounts
+        from bbsengine6 import database
+        with database.connect(test_args) as c, database.cursor(c) as cur:
+            cur.execute("update bank.__account set currency = 'credits' where moniker = %s", (token,))
+            c.commit()
+        before = (_balance(bank, coin), _balance(bank, token))
+        result = bank.exchange(coin, 1, to="tokens", ratio=(1, 1), token_moniker=token)
+        assert result["success"] is False
+        assert "requires credits to tokens" in result["message"]
         assert (_balance(bank, coin), _balance(bank, token)) == before
 
 

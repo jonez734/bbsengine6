@@ -178,3 +178,9 @@ def test_ensure_refuses_a_negative_opening_balance_before_writing():
 @pytest.mark.unit
 def test_the_currency_list_is_the_one_bank_defines():
     assert Account.CURRENCIES == ("credits", "coins", "tokens")
+
+
+@pytest.mark.unit
+def test_account_rows_include_the_currency():
+    row = _row(currency="tokens")
+    assert Account(_args())._row_to_dict(row)["currency"] == "tokens"

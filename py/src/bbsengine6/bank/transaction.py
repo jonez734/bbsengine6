@@ -40,9 +40,9 @@ class Transaction:
                 row = cur.fetchone()
                 return self._row_to_dict(row)
 
-    def get_history(self, moniker: str, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_history(self, moniker: str, limit: int = 50, **kwargs) -> List[Dict[str, Any]]:
         """Get transaction history for an account."""
-        with database.connect(self.args) as conn, database.cursor(conn) as cur:
+        with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
             cur.execute(
                 """SELECT t.* FROM bank.__transaction t
                        JOIN bank.__account a ON a.id = t.accountid
