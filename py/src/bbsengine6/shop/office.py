@@ -5,6 +5,8 @@ Access: a sysop, or the shop's owner, decided from the shared shop record before
 its moniker; nothing here names one.
 """
 
+import argparse
+
 from .. import database, io, member
 
 from . import owner as shop_owner
@@ -47,16 +49,29 @@ def _ledger(conn, shop: str) -> None:
 
 def ask_restock(shop: str):
     """Ask which item and how many to add. Returns (item, count), or None if the sysop cancels."""
-    item = (io.inputstring(f"Restock which item in {shop}? ") or "").strip()
+    item = (io.inputstring(f"{{promptcolor}}Restock which item in '{{valuecolor}}{shop}{{valuecolor}}'? {{inputcolor}}") or "").strip()
     if not item:
         return None
-    count = io.inputinteger(f"How many {item} to add? ", 0)
+    count = io.inputinteger(f"{{promptcolor}}How many '{{valuecolor}}{item}{{promptcolor}}' to add? {{inputcolor}}", 0)
     if count is None or count < 1:
         return None
     return item, count
 
 
-def office_main(args, **kwargs) -> bool:
+def buildargs(args: argparse.Namespace, **kwargs) -> argparse.ArgumentParser | None:
+    """The office takes no command-line arguments: the shop and the player come in as keywords. None, as the other modules."""
+    return None
+
+
+def init(args: argparse.Namespace, **kwargs) -> bool | None:
+    return True
+
+
+def access(args: argparse.Namespace, op: str, **kwargs) -> bool | None:
+    return True
+
+
+def main(args: argparse.Namespace, **kwargs) -> bool:
     """Open the office for ``shop``. A sysop, or the shop's owner, may use it; anyone else is refused with no figure read.
 
     ``member_table`` names the table the owner's completer draws from (a game's player table, or engine.__member). The

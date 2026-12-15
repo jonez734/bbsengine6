@@ -41,7 +41,7 @@ def test_a_stranger_is_refused_before_any_figure_is_read():
     with _no_db(), patch.object(office.member, "checkflag", return_value=False), \
          patch.object(office.record, "owner", return_value="zz_owner"), \
          patch.object(office, "_detailed_inventory") as inventory, patch.object(office.io, "echo"):
-        assert office.office_main(MagicMock(), player=player, shop="market", pool=None) is False
+        assert office.main(MagicMock(), player=player, shop="market", pool=None) is False
     inventory.assert_not_called()
 
 
@@ -53,7 +53,7 @@ def test_the_owner_of_the_named_shop_is_admitted():
          patch.object(office.record, "owner", return_value="zz_owner"), \
          patch.object(office.io, "inputchoice", side_effect=lambda *a, **k: next(answers)), \
          patch.object(office.io, "echo"):
-        assert office.office_main(MagicMock(), player=player, shop="market", pool=None) is True
+        assert office.main(MagicMock(), player=player, shop="market", pool=None) is True
 
 
 @pytest.mark.unit
@@ -66,7 +66,7 @@ def test_the_owner_prompt_completes_over_the_table_the_game_passes_in():
          patch.object(office.io, "inputstring", return_value="") as ask, \
          patch.object(office.shop_owner, "clear", return_value={"success": True, "message": "ok"}), \
          patch.object(office.io, "echo"):
-        office.office_main(MagicMock(), player=player, shop="market", pool=None,
+        office.main(MagicMock(), player=player, shop="market", pool=None,
                            member_table="engine.__member")
     completer = ask.call_args.kwargs["completer"]
     assert isinstance(completer, completemoniker)
@@ -85,7 +85,7 @@ def test_a_blank_owner_answer_clears_and_a_name_assigns_as_a_sysop():
              patch.object(office.shop_owner, "clear", return_value={"success": True, "message": "c"}) as clear, \
              patch.object(office.shop_owner, "assign", return_value={"success": True, "message": "a"}) as assign, \
              patch.object(office.io, "echo"):
-            office.office_main(MagicMock(), player=player, shop="market", pool=None, member_table="engine.__member")
+            office.main(MagicMock(), player=player, shop="market", pool=None, member_table="engine.__member")
         if which == "clear":
             clear.assert_called_once()
             assign.assert_not_called()
