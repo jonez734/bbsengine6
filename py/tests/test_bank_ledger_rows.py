@@ -91,7 +91,8 @@ def test_a_transfer_approval_writes_a_debit_and_a_credit_on_the_two_accounts():
     """approve() writes one 'debit' row on the sender and one 'credit' row on the receiver, both with the amount."""
     cur = Recorder([
         {"id": 1, "fromaccountid": 1, "toaccountid": 2, "amount": 25, "requestedby": "a", "status": "pending"},
-        [{"id": 1, "moniker": "from_acct", "balance": 100}, {"id": 2, "moniker": "to_acct", "balance": 0}],
+        [{"id": 1, "moniker": "from_acct", "balance": 100, "currency": "credits"},
+         {"id": 2, "moniker": "to_acct", "balance": 0, "currency": "credits"}],
         {"balance": 75},
         {"balance": 25},
     ])
