@@ -31,6 +31,7 @@ Conversion between currencies is not in the ledger. The credit-to-coin rate used
 | Operation | Moves value? | Notes |
 |---|---|---|
 | `add_funds` / `remove_funds` | yes, one account | Writes one transaction row. Refuses non-positive amounts. |
+| `allocate` | yes, two accounts | System-initiated move; both accounts must have the same currency. Refuses a currency mismatch before writing. |
 | `transfer` | no, creates a request | Needs `approve_transfer`. Never moves tokens by itself. |
 | `exchange` | yes, two accounts | Converts between credits and tokens at a fixed ratio, in one transaction. |
 
@@ -52,7 +53,8 @@ bank names none. Install code only; a game's runtime does not call it.
 - A missing or empty account with no marker is funded with the full `amount`.
 - A refused allocation is reported with its message, not hidden.
 - `allocate` writes both legs in one transaction: `allocate_out` on the pool and `allocate_in` on the receiving
-  account, with the descriptions above. The marker matches the receiving leg's description.
+  account, with the descriptions above. Both accounts must have the same `currency`; a mismatch is refused before either
+  balance or the ledger changes. Use `exchange` for a supported conversion (credits/tokens), not `allocate`. The marker matches the receiving leg's description.
 
 The pool itself follows the same rule in zoid6 (`zoid6 --install`): it is issued once, marked by its `issue` row
 with the description `zoid6 install: initial pool`, and a drawn-down pool is not re-issued.
