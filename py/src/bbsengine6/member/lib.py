@@ -2130,3 +2130,118 @@ def getbalance(args, moniker: str | None = None, **kwargs) -> int | None:
     """The member's balance as a number (see getbalance_info for the source)."""
     info = getbalance_info(args, moniker, **kwargs)
     return None if info is None else info["balance"]
+
+
+def migrate_legacy_credits(
+    args,
+    moniker: str,
+    *,
+    pool_account: str,
+    initial_amount: int,
+    conn=None,
+) -> dict:
+    """Move legacy ``engine.__member.credits`` into the member's bank account once, on the caller's connection.
+
+    Generic: the caller supplies the pool account and configured initial amount; this module names no game or pool.
+    The member row is locked, and bank changes plus ``credits = NULL`` share the caller's transaction. The NULL is the
+    migration marker, so a rerun moves nothing. This function never commits or opens another session.
+
+    Positive legacy credits are added to the account. Zero legacy credits receive the configured initial amount from the
+    supplied pool. NULL means already migrated; a missing account is created empty. Currency mismatches, invalid legacy
+    values and refused bank operations leave credits unchanged so the caller can log and retry later.
+    """
+    from bbsengine6.bank import BankService
+    from bbsengine6.bank.account import Account
+
+    if conn is None:
+        raise ValueError("migrate_legacy_credits needs conn= (the caller's session)")
+    if not isinstance(moniker, str) or not moniker.strip():
+        raise ValueError("migrate_legacy_credits needs a member moniker")
+    if not isinstance(pool_account, str) or not pool_account.strip():
+        raise ValueError("migrate_legacy_credits needs a pool account name")
+    if isinstance(initial_amount, bool) or not isinstance(initial_amount, int) or initial_amount < 0:
+        raise ValueError("initial_amount must be a non-negative integer")
+
+    # Lock the source row. It prevents two concurrent authenticated sessions from both migrating the same legacy value.
+    with database.cursor(conn) as cur:
+        cur.execute(
+            "select credits from engine.__member where moniker = %s for update",
+            (moniker,),
+        )
+        member_row = cur.fetchone()
+    if member_row is None:
+        return {"success": False, "migrated": False, "message": f"no member named {moniker!r}"}
+
+    legacy = member_row["credits"]
+    if legacy is not None:
+        if isinstance(legacy, bool):
+            return {"success": False, "migrated": False, "message": "legacy credits must be a whole number"}
+        try:
+            amount = int(legacy)
+        except (TypeError, ValueError, OverflowError):
+            return {"success": False, "migrated": False, "message": "legacy credits must be a whole number"}
+        if amount < 0 or legacy != amount:
+            return {"success": False, "migrated": False,
+                    "message": "legacy credits must be a non-negative whole number"}
+    else:
+        amount = 0
+
+    account = Account(args).get(moniker, conn=conn)
+    if account is not None and account.get("currency", Account.DEFAULT_CURRENCY) != Account.DEFAULT_CURRENCY:
+        return {
+            "success": False,
+            "migrated": False,
+            "message": f"member bank account {moniker!r} is not in {Account.DEFAULT_CURRENCY}",
+        }
+    if account is None:
+        Account(args).ensure(moniker, currency=Account.DEFAULT_CURRENCY, balance=0, conn=conn)
+
+    if legacy is None:
+        return {"success": True, "migrated": False, "reason": "already_migrated", "account": moniker}
+
+    service = BankService(args)
+    if amount > 0:
+        result = service.add_funds(
+            moniker,
+            amount,
+            transaction_type="legacy_credits_migration",
+            description="migrate legacy member credits",
+            member_moniker=moniker,
+            conn=conn,
+        )
+    elif initial_amount > 0:
+        result = service.allocate(
+            pool_account,
+            moniker,
+            initial_amount,
+            "initial member bank credit",
+            conn=conn,
+        )
+    else:
+        # A configured zero starting amount is valid. Mark the legacy zero migrated without a zero-value ledger write.
+        result = {"success": True}
+
+    if result.get("success") is not True:
+        return {
+            "success": False,
+            "migrated": False,
+            "message": result.get("message", "bank operation refused"),
+        }
+
+    database.update(
+        args,
+        "engine.__member",
+        None,
+        {"credits": None},
+        conn=conn,
+        commit=False,
+        where={"moniker": moniker, "credits": legacy},
+        raise_on_error=True,
+    )
+    return {
+        "success": True,
+        "migrated": True,
+        "legacy_credits": amount,
+        "credited": amount if amount > 0 else initial_amount,
+        "account": moniker,
+    }

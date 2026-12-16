@@ -59,6 +59,21 @@ bank names none. Install code only; a game's runtime does not call it.
 The pool itself follows the same rule in zoid6 (`zoid6 --install`): it is issued once, marked by its `issue` row
 with the description `zoid6 install: initial pool`, and a drawn-down pool is not re-issued.
 
+## Legacy member credits migration
+
+`engine.__member.credits` is legacy. After authentication, the caller invokes the member migration helper to move it into
+the exact-moniker bank account on the caller's transaction. This is not the pre-auth database bootstrap in
+`bbsengine6.startup.main`:
+
+- Positive legacy credits are added to the account, then the member column is set to NULL.
+- A zero legacy value receives the caller-configured initial bank amount from the caller-named pool, then is set to NULL.
+- NULL means migration complete; reruns move nothing. A missing account may be created empty when credits are already NULL.
+- The account write and clearing the member field are atomic. If the bank operation fails, the transaction rolls back and
+  the legacy value remains for a later retry.
+
+bbsengine6 names neither the pool nor the initial amount. The authenticated application supplies them. The generic member
+add flow writes credits as NULL and creates the bank account using the active app's configured bank starting balance.
+
 ### `exchange`
 
 ```
