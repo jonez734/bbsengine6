@@ -112,14 +112,17 @@ called module reuses the same connection that `main` opened.
 `[B] Bank` is visible to members and sysops. Authorization is enforced by `console.bank.bank_screen`, not by hiding the
 menu entry:
 
-- A member sees only their own `<moniker>_bank` balance and transaction history. If the account is missing, the screen
+- A member sees only their own exact-moniker bank account balance and transaction history. If the account is missing, the screen
   asks before creating it with the bank default currency (`credits`). Members cannot credit, debit, allocate, issue,
   exchange, change currency/settings, or review transfers.
+- The member add/edit form does not directly set `engine.__member.credits`. New members receive their configured starting
+  amount through the bank; existing legacy credits are migrated after authentication and shown read-only until migrated.
 - A sysop can select existing account monikers with tab completion and use the bank operations: balance/history, add or
   remove funds (with a reason), allocate between accounts (same currency only), issue to an existing app account, exchange
   (credits/tokens, with an explicit ratio), create a member's personal account, change currency/settings, and request,
   approve or reject transfers.
-- Personal accounts are named `<moniker>_bank`. A missing account is created only after the member is verified and the
+- Personal accounts use the exact member moniker (the same account used by `member.getbalance_info()`). App accounts such
+  as `zoid6_bank` and `empyre_bank` retain the app suffix. A missing personal account is created only after the member is verified and the
   user confirms; a misspelled app or arbitrary name is not silently created.
 - All screen writes use the console's connection and commit only after a successful operation. BankService and Account
   remain the sources of validation and ledger writes; the screen adds no direct SQL.

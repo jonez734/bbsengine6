@@ -14,10 +14,10 @@ MEMBER_KEYS = "BHX"
 
 
 def personal_account_name(moniker: str) -> str:
-    """The personal account name for a member, using the console's bank naming convention."""
+    """The member's bank account uses the exact member moniker, matching member.getbalance_info()."""
     if not isinstance(moniker, str) or not moniker.strip():
         raise ValueError("a member moniker is required")
-    return f"{moniker.strip()}_bank"
+    return moniker.strip()
 
 
 def _account(args, conn, moniker: str):
@@ -47,7 +47,7 @@ def _ensure_personal_account(args, conn, moniker: str):
 
 
 def prompt_bank_account(args, *, conn, account: str | None = None):
-    """Prompt for an existing bank account with tab-completion; create a missing personal ``<member>_bank`` only after
+    """Prompt for an existing bank account with tab-completion; create a missing personal account only after
     verifying the member and asking first. Arbitrary misspellings never create accounts.
     """
     if account is None:
@@ -65,15 +65,13 @@ def prompt_bank_account(args, *, conn, account: str | None = None):
     row = _account(args, conn, account)
     if row is not None:
         return account
-    if not account.endswith("_bank"):
-        io.echo(f"No bank account named {account}.", level="error")
-        return None
-    owner = account[:-5]
-    member_row = member.getbymoniker(args, owner, conn=conn)
+    # A missing exact member moniker may become that member's personal account. App accounts keep their _bank suffix;
+    # a typo such as a missing app_bank is never auto-created here.
+    member_row = member.getbymoniker(args, account, conn=conn)
     if member_row is None:
-        io.echo(f"No member {owner!r}; refusing to create {account}.", level="error")
+        io.echo(f"No bank account or member named {account!r}; refusing to create it.", level="error")
         return None
-    created = _ensure_personal_account(args, conn, owner)
+    created = _ensure_personal_account(args, conn, account)
     return account if created is not None else None
 
 
@@ -135,7 +133,8 @@ def _create_personal_for_member(args, *, conn):
 def bank_screen(args: Any, **kwargs: Any) -> bool:
     """Member bank screen: members see only their own bank; sysops can perform all bank operations.
 
-    Members may view their own balance/history and, after confirmation, create their own empty ``<moniker>_bank``.
+    Members may view their own balance/history and, after confirmation, create their own empty account named by their
+    exact moniker.
     Sysops may inspect any account, credit/debit, allocate between same-currency accounts, issue to an app, set currency,
     change account settings, create personal accounts, and review transfer requests.
     """

@@ -10,6 +10,9 @@ from bbsengine6 import member as libmember
 from . import lib
 from . import showpgrole
 
+ADD_OPTIONS = "LMEPFDTYURQX"
+EDIT_OPTIONS = "LMEPFDTYURQX"
+
 
 def init(args, **kwargs):
     return True
@@ -66,6 +69,7 @@ def editflags(args, moniker=None, **kwargs):
 def render_member(args, **kwargs):
     member = kwargs.get("member", {})
     _member = kwargs.get("_member", {})
+    show_credits = kwargs.get("show_credits", True)
 
     def _format_flags(flags):
         formatted_flags = []
@@ -116,16 +120,12 @@ def render_member(args, **kwargs):
     else:
         io.echo("  {var:optioncolor}[P]{var:labelcolor} Password{/all}")
 
-    if member["credits"] is None:
-        io.echo(f"  {{var:optioncolor}}[C]{{var:labelcolor}} Credits")
-    elif member["credits"] != _member["credits"]:
-        io.echo(
-            f"  {{var:optioncolor}}[C]{{var:labelcolor}} Credits: {{var:valuecolor}}{member['credits']} (was: {_member['credits']})"
-        )
-    else:
-        io.echo(
-            f"  {{var:optioncolor}}[C]{{var:labelcolor}} Credits: {{var:valuecolor}}{member['credits']}"
-        )
+    if show_credits:
+        legacy_credits = member.get("credits")
+        if legacy_credits is None:
+            io.echo("  Legacy credits: migrated / none")
+        else:
+            io.echo(f"  Legacy credits: {legacy_credits} (migrates to bank after sign-in)")
 
     ui = member["ui"]
     _ui = _member["ui"]
@@ -321,17 +321,21 @@ def _edit(args, mode, member, **kwargs):
     ``bank.add_funds``) are the caller's responsibility and must only be
     invoked after the user confirms the surrounding add/edit.
     """
+    if mode == "add":
+        # New members start in bank, not in the legacy credits column.
+        member["credits"] = None
     _member = copy.deepcopy(member)
     io.echo(f"con.member._edit.100: {kwargs=}", level="debug")
 
     util.heading(f"{mode} member")
     conn = kwargs.get("conn", None)
+    options = ADD_OPTIONS if mode == "add" else EDIT_OPTIONS
     done = False
     while not done:
-        render_member(args, member=member, _member=_member)
+        render_member(args, member=member, _member=_member, show_credits=(mode != "add"))
         ch = io.inputchoice(
-            f"{{var:promptcolor}}{mode} member {{var:optioncolor}}[MECPFDTYURQX]{{var:promptcolor}}: {{var:inputcolor}}",
-            "LMECPFDTYURQX",
+            f"{{var:promptcolor}}{mode} member {{var:optioncolor}}[{options}]{{var:promptcolor}}: {{var:inputcolor}}",
+            options,
             "",
             help=render_member,
             member=member,
@@ -373,13 +377,6 @@ def _edit(args, mode, member, **kwargs):
             member["loginid"] = io.inputstring(
                 "{var:promptcolor}loginid: {var:inputcolor}",
                 member["loginid"],
-                args=args,
-            )
-        elif ch == "C":
-            io.echo("Credits")
-            member["credits"] = io.inputinteger(
-                "{var:promptcolor}credits: {var:inputcolor}",
-                member["credits"],
                 args=args,
             )
         elif ch == "U":
@@ -739,6 +736,9 @@ def _add_write(args, member, *, conn, **kwargs) -> bool:
     """
     step = "insert"
     try:
+        # New members receive their starting value through bank.starting_balance, not the legacy credits column.
+        # Omit the field from the INSERT entirely; NULL is what the schema naturally stores for an omitted value.
+        member.pop("credits", None)
         moniker = libmember.insert(
             args, member, primarykey="moniker", conn=conn, **kwargs
         )

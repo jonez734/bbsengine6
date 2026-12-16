@@ -30,7 +30,7 @@ def test_member_menu_offers_only_own_balance_history_and_exit():
     options = []
     with patch.object(console_bank, "issysop", return_value=False), \
          patch.object(console_bank.member, "getcurrentmoniker", return_value="alice"), \
-         patch.object(Account, "get", return_value={"moniker": "alice_bank", "balance": 12, "currency": "credits"}), \
+         patch.object(Account, "get", return_value={"moniker": "alice", "balance": 12, "currency": "credits"}), \
          patch.object(console_bank.io, "inputchoice", side_effect=lambda prompt, keys, default, **kw: options.append(keys) or "X"), \
          patch.object(console_bank.io, "echo"):
         assert console_bank.bank_screen(_args(), conn=conn, pool=MagicMock()) is True
@@ -41,7 +41,7 @@ def test_member_menu_offers_only_own_balance_history_and_exit():
 @pytest.mark.unit
 def test_member_personal_account_is_created_only_after_confirmation():
     conn = _conn()
-    ensure = MagicMock(return_value={"moniker": "alice_bank", "balance": 0, "currency": Account.DEFAULT_CURRENCY})
+    ensure = MagicMock(return_value={"moniker": "alice", "balance": 0, "currency": Account.DEFAULT_CURRENCY})
     with patch.object(console_bank, "issysop", return_value=False), \
          patch.object(console_bank.member, "getcurrentmoniker", return_value="alice"), \
          patch.object(Account, "get", return_value=None), \
@@ -51,7 +51,7 @@ def test_member_personal_account_is_created_only_after_confirmation():
          patch.object(console_bank.io, "echo"):
         console_bank.bank_screen(_args(), conn=conn, pool=MagicMock())
     ask.assert_called_once()
-    ensure.assert_called_once_with("alice_bank", currency=Account.DEFAULT_CURRENCY, conn=conn)
+    ensure.assert_called_once_with("alice", currency=Account.DEFAULT_CURRENCY, conn=conn)
 
 
 @pytest.mark.unit
@@ -82,10 +82,10 @@ def test_sysop_menu_exposes_the_bank_operations():
 @pytest.mark.unit
 def test_bank_account_prompt_uses_tab_completion_on_bank_accounts():
     conn = _conn()
-    with patch.object(console_bank.io, "inputstring", return_value="alice_bank") as ask, \
-         patch.object(Account, "get", return_value={"moniker": "alice_bank", "balance": 0, "currency": "credits"}):
+    with patch.object(console_bank.io, "inputstring", return_value="alice") as ask, \
+         patch.object(Account, "get", return_value={"moniker": "alice", "balance": 0, "currency": "credits"}):
         result = console_bank.prompt_bank_account(_args(), conn=conn)
-    assert result == "alice_bank"
+    assert result == "alice"
     completer = ask.call_args.kwargs["completer"]
     assert completer.table == "bank.__account"
     assert completer.columns == ["moniker"]
@@ -93,7 +93,7 @@ def test_bank_account_prompt_uses_tab_completion_on_bank_accounts():
 
 @pytest.mark.unit
 def test_personal_account_name_has_bank_suffix():
-    assert console_bank.personal_account_name("alice") == "alice_bank"
+    assert console_bank.personal_account_name("alice") == "alice"
 
 
 @pytest.mark.unit
@@ -102,11 +102,11 @@ def test_missing_personal_account_prompts_and_uses_the_bank_default_currency():
     with patch.object(Account, "get", return_value=None), \
          patch.object(console_bank.member, "getbymoniker", return_value={"moniker": "alice"}), \
          patch.object(console_bank.io, "inputboolean", return_value=True) as ask, \
-         patch.object(Account, "ensure", return_value={"moniker": "alice_bank", "currency": Account.DEFAULT_CURRENCY}) as ensure:
-        result = console_bank.prompt_bank_account(_args(), conn=conn, account="alice_bank")
-    assert result == "alice_bank"
+         patch.object(Account, "ensure", return_value={"moniker": "alice", "currency": Account.DEFAULT_CURRENCY}) as ensure:
+        result = console_bank.prompt_bank_account(_args(), conn=conn, account="alice")
+    assert result == "alice"
     ask.assert_called_once()
-    ensure.assert_called_once_with("alice_bank", currency=Account.DEFAULT_CURRENCY, conn=conn)
+    ensure.assert_called_once_with("alice", currency=Account.DEFAULT_CURRENCY, conn=conn)
 
 
 @pytest.mark.unit
@@ -117,7 +117,7 @@ def test_missing_nonpersonal_account_is_not_created():
          patch.object(console_bank.member, "getbymoniker", return_value=None) as get_member, \
          patch.object(Account, "ensure") as ensure:
         assert console_bank.prompt_bank_account(args, conn=conn, account="treasury_bank") is None
-    get_member.assert_called_once_with(args, "treasury", conn=conn)
+    get_member.assert_called_once_with(args, "treasury_bank", conn=conn)
     ensure.assert_not_called()
 
 
@@ -128,7 +128,7 @@ def test_missing_personal_account_requires_confirmation():
          patch.object(console_bank.member, "getbymoniker", return_value={"moniker": "alice"}), \
          patch.object(console_bank.io, "inputboolean", return_value=False), \
          patch.object(Account, "ensure") as ensure:
-        assert console_bank.prompt_bank_account(_args(), conn=conn, account="alice_bank") is None
+        assert console_bank.prompt_bank_account(_args(), conn=conn, account="alice") is None
     ensure.assert_not_called()
 
 
@@ -169,7 +169,7 @@ def test_sysop_credit_uses_bankservice_with_a_reason_and_the_actor():
 @pytest.mark.unit
 def test_member_cannot_invoke_a_sysop_credit_even_if_the_key_is_returned():
     conn = _conn()
-    account = {"moniker": "alice_bank", "balance": 0, "currency": Account.DEFAULT_CURRENCY}
+    account = {"moniker": "alice", "balance": 0, "currency": Account.DEFAULT_CURRENCY}
     with patch.object(console_bank, "issysop", return_value=False), \
          patch.object(console_bank.member, "getcurrentmoniker", return_value="alice"), \
          patch.object(Account, "get", return_value=account), \

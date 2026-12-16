@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 cm = importlib.import_module("bbsengine6.console.member")
 
-ACCEPTED = "LMECPFDTYURQX"
+ACCEPTED = cm.EDIT_OPTIONS
 
 
 def _member():
@@ -45,9 +45,8 @@ def test_every_accepted_key_is_shown_in_the_menu():
 @pytest.mark.unit
 def test_prompt_lists_the_accepted_keys():
     src = Path(cm.__file__).read_text()
-    m = re.search(r'\[(M[A-Z]+)\]\{\{var:promptcolor\}\}: \{\{var:inputcolor\}\}', src)
-    assert m, "member edit prompt not found"
-    assert set(m.group(1)) == set(ACCEPTED) - {"L"} | {"M"} or set(m.group(1)) <= set(ACCEPTED)
+    assert "options = ADD_OPTIONS if mode == \"add\" else EDIT_OPTIONS" in src
+    assert "[{options}]" in src
 
 
 @pytest.mark.unit
@@ -68,10 +67,10 @@ def test_menu_draws_every_item_when_ui_is_none():
 def test_data_role_is_d_and_x_only_exits_with_q():
     """[D] is the data role. [X] is an exit key alongside [Q], not an option of its own."""
     import inspect
-    from bbsengine6.console import member as cm
-
     src = inspect.getsource(cm._edit)
-    assert '"LMECPFDTYURQX"' in src
+    assert cm.EDIT_OPTIONS == "LMEPFDTYURQX"
+    assert "X" in cm.EDIT_OPTIONS and "Q" in cm.EDIT_OPTIONS
+    assert "C" not in cm.EDIT_OPTIONS
     assert 'if ch == "D":' in src
     assert 'elif ch in ("Q", "X"):' in src
     assert 'if ch == "X":' not in src
@@ -109,4 +108,5 @@ def test_edit_menu_lists_exit_as_x_and_not_q():
     text = "\n".join(out)
     assert "[X]" in text and "Exit" in text, text
     assert "[Q]" not in text, text
-    assert '"LMECPFDTYURQX"' in inspect.getsource(cm._edit)
+    assert cm.EDIT_OPTIONS == "LMEPFDTYURQX"
+    assert cm.ADD_OPTIONS == "LMEPFDTYURQX"

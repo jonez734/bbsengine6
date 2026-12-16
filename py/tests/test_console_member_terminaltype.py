@@ -55,8 +55,7 @@ def test_edit_blank_keeps_stored(monkeypatch):
 
 
 def test_edit_key_is_in_the_menu_key_lists():
-    import inspect
-
-    src = inspect.getsource(cm._edit)
-    assert '"LMECPFDTYURQX"' in src and "[MECPFDTYURQX]" in src
-    assert 'ch == "Y"' in src
+    assert "Y" in cm.ADD_OPTIONS
+    assert "Y" in cm.EDIT_OPTIONS
+    assert "C" not in cm.ADD_OPTIONS
+    assert "C" not in cm.EDIT_OPTIONS

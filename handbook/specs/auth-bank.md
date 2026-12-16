@@ -64,9 +64,16 @@ the same value the transport hands to `SessionManager.alloc_session_id()`.
 
 When a member is added, the add flow creates their bank account in the same
 transaction, as the named step `bank account`. The starting balance is set by
-`bank.starting_balance` in `bed.json` (default `100`), applied at startup through
-`bbsengine6.bank.configure()`. A value must be a non-negative integer; a bad value
-stops startup.
+`bank.starting_balance` in the active app config, applied at startup through
+`bbsengine6.bank.configure()`. zoid6 configures this as `1000`; bed's generic
+fallback is `100`. A value must be a non-negative integer; a bad value stops startup.
+The account uses the exact member moniker and the legacy `engine.__member.credits`
+field is stored as NULL for new members. After authentication, the caller invokes the
+bbsengine6 migration helper to move a legacy non-NULL credits value into that account
+exactly once, then clear the field. This is a per-authenticated-member session hook,
+not the pre-auth database bootstrap in `bbsengine6.startup.main`.
+The console does not offer direct edits to the legacy credits field; bank adjustments
+go through the bank operations and write the ledger.
 
 If the step fails, the whole add rolls back and the sysop sees
 `failed at bank account`.
