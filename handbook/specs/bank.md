@@ -32,7 +32,7 @@ Conversion between currencies is not in the ledger. The credit-to-coin rate used
 |---|---|---|
 | `add_funds` / `remove_funds` | yes, one account | Writes one transaction row. Refuses non-positive amounts. |
 | `allocate` | yes, two accounts | System-initiated move; both accounts must have the same currency. Refuses a currency mismatch before writing. |
-| `transfer` | no, creates a request | Needs `approve_transfer`. Never moves tokens by itself. |
+| `transfer` | no, creates a request | Needs `approve_transfer`. Request and approval require equal account currencies; mismatch is refused before balance writes. |
 | `exchange` | yes, two accounts | Converts between credits and tokens at a fixed ratio, in one transaction. |
 
 ### Install funding: `install_app_account`
