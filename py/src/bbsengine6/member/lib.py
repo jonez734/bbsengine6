@@ -332,8 +332,9 @@ def buildrec(member):
 
 def build(args, row={}, **kwargs):
     pool = kwargs.get("pool", None)
-    io.echo(f"bbsengine.member.build.140: {kwargs=} {pool=}", level="debug")
-    if pool is None:
+    conn = kwargs.get("conn", None)
+    io.echo(f"bbsengine.member.build.140: keys={sorted(kwargs)} pool={pool is not None} conn={conn is not None}", level="debug")
+    if pool is None and conn is None:
         return None
 
     moniker = row.get("moniker", None)
@@ -721,12 +722,15 @@ def getbymoniker(
     if moniker is None:
         moniker = getcurrentmoniker(args, **kwargs)
 
-    pool = kwargs.get("pool", None)
-    if pool is None:
-        io.echo(f"bbsengine.member.getbymoniker.100: pool=None", level="error")
-        return None
-
     try:
+        conn = kwargs.get("conn", None)
+        if conn is not None:
+            with database.cursor(conn) as cur:
+                return _work(cur)
+        pool = kwargs.get("pool", None)
+        if pool is None:
+            io.echo(f"bbsengine.member.getbymoniker.100: pool=None", level="error")
+            return None
         with database.connect(args, pool=pool) as conn:
             with database.cursor(conn) as cur:
                 return _work(cur)
