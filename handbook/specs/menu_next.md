@@ -176,8 +176,8 @@ the list.
 
 - `listbox_title` supplies the Listbox title. `listbox_args` supplies the host's args object; when
   omitted, `state.args` is used if present, otherwise a quiet default Namespace is passed.
-- `default` must name a visible key or alias. Escape selects that default; without a default, Escape
-  returns `Choice("")`. Enter selects the currently highlighted row.
+- `default` must name a visible key or alias. Escape and the reserved `X`/`x` shortcuts select that
+  default; without a default they return `Choice("")`. Enter selects the currently highlighted row.
 - `visible_options` is applied before building the list, so gated options are absent from both rows
   and direct key shortcuts.
 - Listbox rows represent action choices only; options with parsers or subcommands are refused because
@@ -186,8 +186,8 @@ the list.
   optional `refused`/`reason_for` callbacks are honored as in key mode.
 - `help`, when callable, is bound to F1 and the Listbox is redrawn after it returns.
 
-The Ship action menu in Empyre is the reference consumer. Its X row remains in the list, Q is a direct
-alias for that row, and Escape maps to the declared X default.
+The Ship action menu in Empyre is the reference consumer. Its X row remains in the list for
+arrow/Enter selection, Q is a direct alias, and Escape or X maps to the declared X default action.
 
 ### Building a menu from a host's commands
 

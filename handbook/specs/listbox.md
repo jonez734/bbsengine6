@@ -96,6 +96,7 @@ module. It is exempt from the standard lifecycle functions
 | Key              | Method               | Action                                                                 |
 |------------------|----------------------|------------------------------------------------------------------------|
 | `KEY_ESC`        | `_handle_key_esc`    | Returns `ListboxResult("cancelled")`                                  |
+| `X` / `x`        | `_handle_key_esc`    | Reserved cancel shortcut; same result as Escape                        |
 | `KEY_ENTER`      | `_handle_key_enter`  | Returns `ListboxResult("selected", currentitem)`; `False` if disabled  |
 | `KEY_UP`         | `_handle_key_up`     | Previous enabled item (skip disabled; wrap to previous page)           |
 | `KEY_DOWN`       | `_handle_key_down`   | Next enabled item (skip disabled; wrap to next page)                  |
@@ -104,9 +105,14 @@ module. It is exempt from the standard lifecycle functions
 | `KEY_HOME`       | `_handle_key_home`   | First enabled item on the current page                                 |
 | `KEY_END`        | `_handle_key_end`    | Last enabled item on the current page                                  |
 
+Disabled items remain in the rendered page using the disabled item style; navigation skips them without removing their
+rows. When `KEY_DOWN` skips one or more disabled rows, the cursor paint advances by the skipped row count (multiplied by
+`itemheight`) before highlighting the next enabled item.
+
 `custom_keys` entries are merged on top of the standard handlers,
 so a caller can override `"KEY_UP"` / `"KEY_DOWN"` by passing the
-same key in `custom_keys`.
+same key in `custom_keys`. `X` and `x` remain reserved for cancellation and
+cannot be overridden; callers can map cancellation to a default action.
 
 ## Item colors
 
