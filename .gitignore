@@ -1,6 +1,10 @@
 __pycache__/
 *.pyc
 *.egg-info/
+# Local virtual environments are not source artifacts.
+**/.venv/
+# Local test-database snapshots are not committed.
+/backups/zoid6test-shop-pre-datecreated.dump
 build/
 build.old*/
 build.stale.*/
