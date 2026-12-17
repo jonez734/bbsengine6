@@ -10,6 +10,10 @@ from bbsengine6.shop import record
 SRC = Path(record.__file__).read_text(encoding="utf-8")
 
 
+def _sql_text(query):
+    return query.as_string(None) if hasattr(query, "as_string") else str(query)
+
+
 def _conn(row):
     cur = MagicMock()
     cur.fetchone.return_value = row
@@ -29,7 +33,7 @@ def test_the_module_names_no_shop_and_no_empyre_table():
 def test_bank_account_is_read_for_the_named_shop():
     conn, cur = _conn({"bankaccount": "barbarians_bank"})
     assert record.bank_account(conn, "market") == "barbarians_bank"
-    assert cur.execute.call_args.args[1] == ("market",)
+    assert "'market'" in _sql_text(cur.execute.call_args.args[0])
 
 
 @pytest.mark.unit

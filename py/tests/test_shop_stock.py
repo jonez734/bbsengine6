@@ -10,6 +10,11 @@ from bbsengine6.shop import stock
 SRC = Path(stock.__file__).read_text(encoding="utf-8")
 
 
+def _sql_text(query):
+    text = query.as_string(None) if hasattr(query, "as_string") else str(query)
+    return text.replace('"', "")
+
+
 def _conn(row):
     cur = MagicMock()
     cur.fetchone.return_value = row
@@ -29,9 +34,9 @@ def test_the_module_names_no_shop_and_no_empyre_table():
 def test_count_reads_the_shared_stock_table_for_the_named_shop_and_item():
     conn, cur = _conn({"count": 7})
     assert stock.count(conn, "market", "grain") == 7
-    sql, params = cur.execute.call_args.args
+    sql = _sql_text(cur.execute.call_args.args[0])
     assert "shop.__shop_storage" in sql
-    assert params == ("market", "grain")
+    assert "'market'" in sql and "'grain'" in sql
 
 
 @pytest.mark.unit
@@ -50,9 +55,9 @@ def test_count_accepts_a_tuple_row():
 def test_lock_takes_the_row_for_update_and_refuses_a_missing_row():
     conn, cur = _conn({"count": 5})
     stock.lock(conn, "market", "grain")
-    sql, params = cur.execute.call_args.args
+    sql = _sql_text(cur.execute.call_args.args[0])
     assert "for update" in sql
-    assert params == ("market", "grain")
+    assert "'market'" in sql and "'grain'" in sql
     conn, _ = _conn(None)
     with pytest.raises(LookupError):
         stock.lock(conn, "market", "grain")
@@ -68,8 +73,11 @@ def test_check_refuses_a_player_buy_the_shop_cannot_cover_and_passes_one_it_can(
 
 @pytest.mark.unit
 def test_apply_takes_a_player_buy_out_of_the_shop():
-    conn, cur = _conn(None)
+    conn, cur = _conn({"count": 10})
     stock.apply(conn, "market", "grain", delta=3)
-    sql, params = cur.execute.call_args.args
-    assert "count = count - %s" in sql
-    assert params == (3, "market", "grain")
+    updates = [(args, kwargs) for args, kwargs in cur.execute.call_args_list
+               if "update shop.__shop_storage" in _sql_text(args[0]).lower()]
+    assert updates
+    sql_args, _ = updates[-1]
+    assert "count" in _sql_text(sql_args[0]).lower()
+    assert 7 in sql_args[1]

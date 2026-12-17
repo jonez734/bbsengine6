@@ -4,30 +4,66 @@ The owner is an engine member: shop.__shop.ownermoniker references engine.__memb
 is a member before writing. A shop is named by its moniker; nothing here names one. Works with dict or tuple rows.
 """
 
+from datetime import datetime, timezone
+
 import psycopg
 
+from bbsengine6 import database
 
-def assign(conn, shop: str, playermoniker: str, sysop: bool) -> dict:
+
+def assign(conn, shop: str, playermoniker: str, sysop: bool, *, args=None) -> dict:
     """Make ``playermoniker`` the owner of ``shop``. Refused for a non-sysop or a name that is not an engine member."""
     if sysop is not True:
         return {"success": False, "message": "only a sysop may change a shop's owner"}
     with conn.cursor() as cur:
-        cur.execute("select 1 from engine.__member where moniker = %s", (playermoniker,))
+        database.execute(cur, database.query(
+            "select 1 from $engine.__member where moniker = :moniker",
+            args=args,
+            moniker=playermoniker,
+        ))
         if cur.fetchone() is None:
             return {"success": False, "message": f"no member named {playermoniker}"}
-        try:
-            cur.execute("update shop.__shop set ownermoniker = %s, dateupdated = now() where moniker = %s",
-                        (playermoniker, shop))
-        except psycopg.Error as e:
-            conn.rollback()
-            return {"success": False, "message": str(e).splitlines()[0]}
+        database.execute(cur, database.query(
+            "select moniker from shop.__shop where moniker = :shop",
+            shop=shop,
+        ))
+        if cur.fetchone() is None:
+            return {"success": False, "message": f"no shop named {shop}"}
+    try:
+        updated = database.update(
+            args,
+            "shop.__shop",
+            shop,
+            {"ownermoniker": playermoniker, "dateupdated": datetime.now(timezone.utc)},
+            primarykey="moniker",
+            conn=conn,
+            commit=False,
+            raise_on_error=True,
+        )
+    except psycopg.Error as e:
+        return {"success": False, "message": str(e).splitlines()[0]}
+    if updated is not True:
+        return {"success": False, "message": f"no shop named {shop}"}
     return {"success": True, "message": f"{shop} is owned by {playermoniker}"}
 
 
-def clear(conn, shop: str, sysop: bool) -> dict:
+def clear(conn, shop: str, sysop: bool, *, args=None) -> dict:
     """Clear ``shop``'s owner: the shop is unowned. Sysop only."""
     if sysop is not True:
         return {"success": False, "message": "only a sysop may change a shop's owner"}
-    with conn.cursor() as cur:
-        cur.execute("update shop.__shop set ownermoniker = null, dateupdated = now() where moniker = %s", (shop,))
+    try:
+        updated = database.update(
+            args,
+            "shop.__shop",
+            shop,
+            {"ownermoniker": None, "dateupdated": datetime.now(timezone.utc)},
+            primarykey="moniker",
+            conn=conn,
+            commit=False,
+            raise_on_error=True,
+        )
+    except psycopg.Error as e:
+        return {"success": False, "message": str(e).splitlines()[0]}
+    if updated is not True:
+        return {"success": False, "message": f"no shop named {shop}"}
     return {"success": True, "message": f"{shop} has no owner"}

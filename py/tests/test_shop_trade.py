@@ -19,6 +19,11 @@ from bbsengine6.shop.trade import TradeRefused, buy, sell
 SRC = Path(trade.__file__).read_text(encoding="utf-8")
 
 
+def _sql_text(query):
+    text = query.as_string(None) if hasattr(query, "as_string") else str(query)
+    return text.replace('"', "")
+
+
 def _conn(price_row=None, stock_row=None):
     """A connection whose cursor returns ``price_row`` for the item price and ``stock_row`` for the stock count."""
     cur = MagicMock()
@@ -26,10 +31,11 @@ def _conn(price_row=None, stock_row=None):
     calls = []
 
     def execute(sql, params=None):
-        calls.append((sql, params))
-        if "shop.__shop_item" in sql:
+        text = _sql_text(sql)
+        calls.append((text, params))
+        if "shop.__shop_item" in text:
             cur.fetchone.return_value = rows["price"]
-        elif "shop.__shop_storage" in sql:
+        elif "shop.__shop_storage" in text:
             cur.fetchone.return_value = rows["stock"]
         else:
             cur.fetchone.return_value = None
@@ -76,7 +82,7 @@ def test_a_buy_takes_the_stock_out_and_charges_the_sale_price():
 def test_a_buy_reduces_the_shop_stock_by_the_count():
     conn, cur, calls = _conn(price_row={"unit": 40}, stock_row={"count": 10})
     buy(conn, "ironworks", "cannonball", 3, confirmed_unit=40, coin_leg=_coin_leg())
-    updates = [(s, p) for s, p in calls if "update shop.__shop_storage" in s]
+    updates = [(s, p) for s, p in calls if "update shop.__shop_storage" in s.lower()]
     assert updates, "the stock must be updated"
     assert 7 in updates[-1][1] or -3 in updates[-1][1] or 3 in updates[-1][1]
 
@@ -135,7 +141,34 @@ def test_a_changed_price_is_refused_and_nothing_is_moved():
     assert e.value.price_changed is True
     assert e.value.unit == 50
     leg.assert_not_called()
-    assert not any("update shop.__shop_storage" in s for s, _ in calls)
+    assert not any("update shop.__shop_storage" in s.lower() for s, _ in calls)
+
+
+@pytest.mark.unit
+def test_a_context_price_resolver_runs_under_the_stock_lock_and_supplies_the_unit():
+    conn, cur, calls = _conn(price_row={"unit": 40}, stock_row={"count": 10})
+    resolver = MagicMock(return_value=46)
+    leg = _coin_leg()
+    result = buy(conn, "market", "grain", 2, confirmed_unit=46, coin_leg=leg, price_resolver=resolver)
+    assert result["success"] is True
+    assert leg.call_args.args[0] == 92
+    assert resolver.call_args.args == (conn, "market", "grain", "buy")
+    lock_at = next(i for i, (sql, _) in enumerate(calls) if "for update" in sql)
+    price_at = next(i for i, (sql, _) in enumerate(calls) if "shop.__shop_item" in sql)
+    assert lock_at < price_at
+
+
+@pytest.mark.unit
+def test_a_context_price_change_refuses_without_moving_coin_or_stock():
+    conn, cur, calls = _conn(price_row={"unit": 40}, stock_row={"count": 10})
+    leg = _coin_leg()
+    with pytest.raises(TradeRefused) as exc:
+        sell(conn, "market", "grain", 2, confirmed_unit=46, coin_leg=leg,
+             price_resolver=lambda *_: 47)
+    assert exc.value.price_changed is True
+    assert exc.value.unit == 47
+    leg.assert_not_called()
+    assert not any("update shop.__shop_storage" in sql.lower() for sql, _ in calls)
 
 
 # ---- locking, ordering, and refusals ----------------------------------------
@@ -155,7 +188,7 @@ def test_a_refused_coin_leg_does_not_move_the_stock():
     leg = _coin_leg(ok=False, message="cannot pay")
     with pytest.raises(TradeRefused, match="cannot pay"):
         sell(conn, "ironworks", "cannonball", 1, confirmed_unit=40, coin_leg=leg)
-    assert not any("update shop.__shop_storage" in s for s, _ in calls)
+    assert not any("update shop.__shop_storage" in s.lower() for s, _ in calls)
 
 
 @pytest.mark.unit
@@ -169,8 +202,9 @@ def test_a_count_below_one_is_refused():
 def test_the_shop_is_named_by_its_moniker_in_every_stock_query():
     conn, cur, calls = _conn(price_row={"unit": 40}, stock_row={"count": 10})
     buy(conn, "market", "cannonball", 1, confirmed_unit=40, coin_leg=_coin_leg())
-    stock_calls = [p for s, p in calls if "shop.__shop_storage" in s and p]
-    assert stock_calls and all("market" in p for p in stock_calls)
+    stock_calls = [(s, params) for s, params in calls if "shop.__shop_storage" in s]
+    assert stock_calls
+    assert all("'market'" in s or (params is not None and "market" in params) for s, params in stock_calls)
 
 
 @pytest.mark.unit

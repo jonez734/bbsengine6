@@ -28,9 +28,12 @@ def office_help(**_kw) -> None:
 def _detailed_inventory(conn, shop: str) -> None:
     io.echo(f"Detailed inventory for {shop}:")
     with conn.cursor() as cur:
-        cur.execute("select s.itemmoniker, s.count, i.price, i.buyprice from shop.__shop_storage s "
-                    "join shop.__shop_item i on i.moniker = s.itemmoniker where s.shopmoniker = %s "
-                    "order by s.itemmoniker", (shop,))
+        database.execute(cur, database.query(
+            "select s.itemmoniker, s.count, i.price, i.buyprice from shop.__shop_storage s "
+            "join shop.__shop_item i on i.moniker = s.itemmoniker where s.shopmoniker = :shop "
+            "order by s.itemmoniker",
+            shop=shop,
+        ))
         rows = cur.fetchall()
     for r in rows:
         item, count, price, buy = (r["itemmoniker"], r["count"], r["price"], r["buyprice"]) if isinstance(r, dict) else r
@@ -75,7 +78,9 @@ def main(args: argparse.Namespace, **kwargs) -> bool:
     """Open the office for ``shop``. A sysop, or the shop's owner, may use it; anyone else is refused with no figure read.
 
     ``member_table`` names the table the owner's completer draws from (a game's player table, or engine.__member). The
-    default is engine.__member, so bbsengine6 names no game table.
+    default is engine.__member, so bbsengine6 names no game table. A caller may supply ``owner_sync(conn, shop, owner)``
+    to synchronize an application-specific parent record in the same transaction; returning ``{"success": False}``
+    refuses and rolls the Shop owner change back.
     """
     player = kwargs.get("player")
     shop = kwargs.get("shop")
@@ -86,6 +91,7 @@ def main(args: argparse.Namespace, **kwargs) -> bool:
         io.echo("No shop named.", level="error")
         return False
     pool = kwargs.get("pool")
+    owner_sync = kwargs.get("owner_sync")
     sysop = member.checkflag(args, "SYSOP", moniker=player.moniker, **kwargs) is True
     with database.connect(args, pool=pool) as conn:
         if not sysop:
@@ -107,8 +113,19 @@ def main(args: argparse.Namespace, **kwargs) -> bool:
                     answer = io.inputstring("Owner moniker (blank to clear): ",
                                             completer=completemoniker(lookup, member_table, ["moniker"]))
                 name = (answer or "").strip()
-                result = shop_owner.assign(conn, shop, name, sysop=True) if name else shop_owner.clear(conn, shop, sysop=True)
-                conn.commit()
+                result = (shop_owner.assign(conn, shop, name, sysop=True, args=args) if name
+                          else shop_owner.clear(conn, shop, sysop=True, args=args))
+                if result["success"] and owner_sync is not None:
+                    try:
+                        synced = owner_sync(conn, shop, name or None)
+                        if isinstance(synced, dict) and synced.get("success") is False:
+                            result = synced
+                    except Exception as e:
+                        result = {"success": False, "message": str(e).splitlines()[0]}
+                if result["success"]:
+                    conn.commit()
+                else:
+                    conn.rollback()
                 io.echo(result["message"], level="success" if result["success"] else "error")
             elif choice == "L":
                 _ledger(conn, shop)
@@ -116,6 +133,6 @@ def main(args: argparse.Namespace, **kwargs) -> bool:
                 item_count = ask_restock(shop)
                 if item_count is not None:
                     item, count = item_count
-                    result = shop_restock.add(conn, shop, item, count, sysop=True)
+                    result = shop_restock.add(conn, shop, item, count, sysop=True, args=args)
                     conn.commit()
                     io.echo(result["message"], level="success" if result["success"] else "error")

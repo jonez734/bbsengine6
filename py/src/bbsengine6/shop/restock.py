@@ -7,11 +7,9 @@ row is written as a shop sale, and the stock is raised. Any refusal leaves the s
 The caller owns the connection and the commit. Names no shop.
 """
 
-from .. import bank
-
-
-def _count_of(row) -> int:
-    return int(row["count"] if isinstance(row, dict) else row[0])
+from .. import bank, database
+from . import record as shop_record
+from . import stock as shop_stock
 
 
 def _field(row, name: str, position: int):
@@ -20,7 +18,7 @@ def _field(row, name: str, position: int):
     return row[name] if isinstance(row, dict) else row[position]
 
 
-def add(conn, shop: str, item: str, count: int, sysop: bool) -> dict:
+def add(conn, shop: str, item: str, count: int, sysop: bool, *, args=None) -> dict:
     """Add ``count`` of ``item`` to ``shop``'s stock, charged to the shop's account at the item's buyprice.
 
     Refused with nothing changed when the caller is not a sysop, the count is below one, the shop has no stock row for the
@@ -31,29 +29,33 @@ def add(conn, shop: str, item: str, count: int, sysop: bool) -> dict:
     if int(count) < 1:
         return {"success": False, "message": "restock at least one"}
     n = int(count)
+    try:
+        shop_stock.lock(conn, shop, item)
+    except LookupError:
+        return {"success": False, "message": f"{shop} has no {item} stock row"}
     with conn.cursor() as cur:
-        cur.execute("select count from shop.__shop_storage where shopmoniker = %s and itemmoniker = %s for update",
-                    (shop, item))
-        row = cur.fetchone()
-        if row is None:
-            return {"success": False, "message": f"{shop} has no {item} stock row"}
-        cur.execute("select buyprice from shop.__shop_item where moniker = %s", (item,))
+        database.execute(cur, database.query(
+            "select buyprice from shop.__shop_item where moniker = :item",
+            item=item,
+        ))
         price_row = cur.fetchone()
         buyprice = _field(price_row, "buyprice", 0)
         if buyprice is None:
             return {"success": False, "message": f"{item} has no buy price, so it cannot be restocked"}
-        cur.execute("select bankaccount from shop.__shop where moniker = %s", (shop,))
-        account = _field(cur.fetchone(), "bankaccount", 0)
+    account = shop_record.bank_account(conn, shop)
+    if not account:
+        return {"success": False, "message": f"{shop} has no bank account"}
     cost = n * int(buyprice)
 
-    svc = bank.BankService(None)
+    svc = bank.BankService(args)
     debit = svc.remove_funds(account, cost, transaction_type="shop_sale", description=f"restock {n} {item}",
                              conn=conn, shopmoniker=shop)
     if not debit.get("success"):
         return {"success": False, "message": debit.get("message", f"{shop}'s account cannot pay {cost}")}
 
-    new = _count_of(row) + n
-    with conn.cursor() as cur:
-        cur.execute("update shop.__shop_storage set count = %s, dateupdated = now() "
-                    "where shopmoniker = %s and itemmoniker = %s", (new, shop, item))
+    old = shop_stock.count(conn, shop, item)
+    if old is None:
+        raise LookupError(f"{shop} has no {item} stock row")
+    new = int(old) + n
+    shop_stock.apply(conn, shop, item, -n, args=args)
     return {"success": True, "message": f"restocked {n} {item} for {cost}; now {new}", "count": new, "cost": cost}

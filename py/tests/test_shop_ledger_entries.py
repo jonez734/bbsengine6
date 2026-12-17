@@ -11,6 +11,10 @@ from bbsengine6.shop import ledger
 SRC = Path(ledger.__file__).read_text(encoding="utf-8")
 
 
+def _sql_text(query):
+    return query.as_string(None) if hasattr(query, "as_string") else str(query)
+
+
 def _conn(rows):
     cur = MagicMock()
     cur.fetchall.return_value = rows
@@ -30,19 +34,18 @@ def test_the_module_names_no_shop_and_no_empyre_table():
 def test_rows_are_filtered_by_the_shop_column_not_the_account():
     conn, cur = _conn([])
     ledger.entries(conn, "market", limit=20)
-    sql, params = cur.execute.call_args.args
-    assert "shopmoniker = %s" in sql
+    sql = _sql_text(cur.execute.call_args.args[0])
+    assert "shopmoniker = 'market'" in sql
     assert "accountid" not in sql
-    assert params[0] == "market"
 
 
 @pytest.mark.unit
 def test_entries_are_newest_first_and_limited():
     conn, cur = _conn([])
     ledger.entries(conn, "market", limit=20)
-    sql, params = cur.execute.call_args.args
+    sql = _sql_text(cur.execute.call_args.args[0])
     assert "order by dateposted desc" in sql.lower()
-    assert params[-1] == 20
+    assert "limit 20" in sql.lower()
 
 
 @pytest.mark.unit

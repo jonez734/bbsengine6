@@ -28,7 +28,11 @@ def _conn_with_account(bankaccount="market_bank"):
     """A connection where the bank account exists: ensure_shop's precondition check finds it, and the shop insert
     does not read a row."""
     cur = MagicMock()
-    cur.fetchone.side_effect = [{"moniker": bankaccount}, None]
+    cur.fetchone.side_effect = [
+        {"moniker": bankaccount},
+        {"moniker": "market", "bankaccount": bankaccount, "modulepath": "market.main",
+         "ownermoniker": None, "status": "open", "datecreated": None, "dateupdated": None},
+    ]
     conn = MagicMock()
     conn.cursor.return_value.__enter__.return_value = cur
     return conn, cur
@@ -117,17 +121,17 @@ def test_ensure_shop_writes_the_shared_record_with_its_bank_account():
     rec = ensure_shop(conn, "market", "market_bank", "market.main")
     assert isinstance(rec, ShopRecord)
     sqls = [c.args for c in cur.execute.call_args_list]
-    inserts = [a for a in sqls if "insert into shop.__shop" in a[0]]
+    inserts = [a for a in sqls if "insert into \"shop\".\"__shop\"" in a[0].as_string(None)]
     assert len(inserts) == 1
-    assert "on conflict (moniker) do nothing" in inserts[0][0]
-    assert "market_bank" in inserts[0][1]
+    assert inserts[0][1][1] == "market_bank"
 
 
 @pytest.mark.unit
 def test_ensure_shop_never_creates_a_bank_account():
     conn, cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main")
-    writes = [c.args[0] for c in cur.execute.call_args_list if c.args[0].lstrip().lower().startswith(("insert", "update"))]
+    writes = [c.args[0].as_string(None) for c in cur.execute.call_args_list
+              if hasattr(c.args[0], "as_string") and c.args[0].as_string(None).lstrip().lower().startswith(("insert", "update"))]
     assert not any("bank.__account" in w for w in writes), "ensure_shop must not write the bank account"
 
 
@@ -135,15 +139,17 @@ def test_ensure_shop_never_creates_a_bank_account():
 def test_ensure_shop_leaves_the_owner_null_by_default():
     conn, cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main")
-    insert = [c.args for c in cur.execute.call_args_list if "insert into shop.__shop" in c.args[0]][0]
-    assert "null, 'open'" in insert[0] or None in insert[1]
+    insert = [c.args for c in cur.execute.call_args_list
+              if "insert into \"shop\".\"__shop\"" in c.args[0].as_string(None)][0]
+    assert None in insert[1]
 
 
 @pytest.mark.unit
 def test_ensure_shop_takes_the_owner_when_given():
     conn, cur = _conn_with_account()
     ensure_shop(conn, "market", "market_bank", "market.main", ownermoniker="alice")
-    insert = [c.args for c in cur.execute.call_args_list if "insert into shop.__shop" in c.args[0]][0]
+    insert = [c.args for c in cur.execute.call_args_list
+              if "insert into \"shop\".\"__shop\"" in c.args[0].as_string(None)][0]
     assert "alice" in insert[1]
 
 

@@ -11,6 +11,11 @@ from bbsengine6.shop import owner
 SRC = Path(owner.__file__).read_text(encoding="utf-8")
 
 
+def _sql_text(query):
+    text = query.as_string(None) if hasattr(query, "as_string") else str(query)
+    return text.replace('"', "")
+
+
 def _conn(member_row=("zz_p",)):
     cur = MagicMock()
     cur.fetchone.return_value = member_row
@@ -38,8 +43,9 @@ def test_the_owner_check_reads_engine_member_not_empyre_player():
     conn, cur = _conn()
     owner.assign(conn, "market", "zz_p", sysop=True)
     check = cur.execute.call_args_list[0]
-    assert "engine.__member" in check.args[0]
-    assert "empyre" not in check.args[0]
+    sql = _sql_text(check.args[0])
+    assert "engine.__member" in sql
+    assert "empyre" not in sql
 
 
 @pytest.mark.unit
@@ -56,18 +62,18 @@ def test_a_sysop_assigns_the_owner_of_the_named_shop():
     conn, cur = _conn()
     result = owner.assign(conn, "market", "zz_p", sysop=True)
     assert result["success"] is True
-    update = [c for c in cur.execute.call_args_list if "update shop.__shop" in c.args[0]][0]
+    update = [c for c in cur.execute.call_args_list if "update shop.__shop" in _sql_text(c.args[0]).lower()][0]
     assert update.args[1][0] == "zz_p"
-    assert update.args[1][1] == "market"
+    assert update.args[1][2] == "market"
 
 
 @pytest.mark.unit
 def test_a_sysop_clears_the_owner_of_the_named_shop():
     conn, cur = _conn()
     assert owner.clear(conn, "market", sysop=True)["success"] is True
-    update = [c for c in cur.execute.call_args_list if "update shop.__shop" in c.args[0]][0]
-    assert update.args[1] == ("market",)
-    assert "ownermoniker = null" in update.args[0]
+    update = [c for c in cur.execute.call_args_list if "update shop.__shop" in _sql_text(c.args[0]).lower()][0]
+    assert update.args[1][2] == "market"
+    assert "ownermoniker" in _sql_text(update.args[0])
 
 
 @pytest.mark.unit

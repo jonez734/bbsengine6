@@ -48,6 +48,8 @@ def test_the_module_references_no_undefined_name():
             defined.add(n.name)
         if isinstance(n, ast.arg):
             defined.add(n.arg)
+        if isinstance(n, ast.ExceptHandler) and n.name:
+            defined.add(n.name)
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             defined.update((a.asname or a.name).split(".")[0] for a in n.names)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):

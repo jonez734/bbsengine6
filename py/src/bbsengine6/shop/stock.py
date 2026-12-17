@@ -2,6 +2,10 @@
 
 Works with dict or tuple rows. Changing stock goes through the trade core's explicit-delta adapter, not here."""
 
+from datetime import datetime, timezone
+
+from bbsengine6 import database
+
 
 def _count_of(row):
     if row is None:
@@ -12,8 +16,11 @@ def _count_of(row):
 def count(conn, shop: str, item: str):
     """How many of ``item`` the shop holds, or None if it has no stock row for that item."""
     with conn.cursor() as cur:
-        cur.execute("select count from shop.__shop_storage where shopmoniker = %s and itemmoniker = %s",
-                    (shop, item))
+        database.execute(cur, database.query(
+            "select count from shop.__shop_storage where shopmoniker = :shop and itemmoniker = :item",
+            shop=shop,
+            item=item,
+        ))
         return _count_of(cur.fetchone())
 
 
@@ -25,8 +32,11 @@ def can_cover(stock_count: int, count: int) -> bool:
 def lock(conn, shop: str, item: str) -> None:
     """Lock the shop's stock row for ``item`` for the rest of the transaction. Refused (LookupError) if it has none."""
     with conn.cursor() as cur:
-        cur.execute("select count from shop.__shop_storage where shopmoniker = %s and itemmoniker = %s for update",
-                    (shop, item))
+        database.execute(cur, database.query(
+            "select count from shop.__shop_storage where shopmoniker = :shop and itemmoniker = :item for update",
+            shop=shop,
+            item=item,
+        ))
         if _count_of(cur.fetchone()) is None:
             raise LookupError(f"the {shop} has no {item} stock row")
 
@@ -42,8 +52,23 @@ def check(conn, shop: str, item: str, delta: int):
     return None
 
 
-def apply(conn, shop: str, item: str, delta: int) -> None:
+def apply(conn, shop: str, item: str, delta: int, *, args=None) -> None:
     """Move the shop's stock for ``item`` opposite to ``delta``, the player's change. Call under lock() and after check()."""
-    with conn.cursor() as cur:
-        cur.execute("update shop.__shop_storage set count = count - %s, dateupdated = now() "
-                    "where shopmoniker = %s and itemmoniker = %s", (int(delta), shop, item))
+    current = count(conn, shop, item)
+    if current is None:
+        raise LookupError(f"the {shop} has no {item} stock row")
+    new_count = int(current) - int(delta)
+    if new_count < 0:
+        raise ValueError(f"the {shop} stock for {item} cannot be negative")
+    changed = database.update(
+        args,
+        "shop.__shop_storage",
+        None,
+        {"count": new_count, "dateupdated": datetime.now(timezone.utc)},
+        where={"shopmoniker": shop, "itemmoniker": item},
+        conn=conn,
+        commit=False,
+        raise_on_error=True,
+    )
+    if changed is not True:
+        raise LookupError(f"the {shop} has no {item} stock row")

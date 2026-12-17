@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+from bbsengine6 import database
+
 STATUSES = ("open", "closed")
 COLUMNS = ("moniker", "bankaccount", "modulepath", "ownermoniker", "status", "datecreated", "dateupdated")
 
@@ -49,14 +51,36 @@ def ensure_shop(conn, moniker: str, bankaccount: str, modulepath: str, ownermoni
     with conn.cursor() as cur:
         # The shop row references the account, so the account must be visible on this same connection first. The
         # check runs on the caller's conn; a missing account is refused here rather than failing the insert.
-        cur.execute("select moniker from bank.__account where moniker = %s", (rec.bankaccount,))
+        database.execute(cur, database.query(
+            "select moniker from bank.__account where moniker = :bankaccount",
+            bankaccount=rec.bankaccount,
+        ))
         if cur.fetchone() is None:
             raise ValueError(
                 f"shop {rec.moniker!r} needs bank account {rec.bankaccount!r}, which does not exist on this connection"
             )
-        cur.execute(
-            "insert into shop.__shop (moniker, bankaccount, ownermoniker, status, modulepath, datecreated, dateupdated) "
-            "values (%s, %s, %s, %s, %s, now(), now()) on conflict (moniker) do nothing",
-            (rec.moniker, rec.bankaccount, rec.ownermoniker, rec.status, rec.modulepath),
-        )
-    return rec
+    result = database.insert(
+        None,
+        "shop.__shop",
+        {"moniker": rec.moniker, "bankaccount": rec.bankaccount, "ownermoniker": rec.ownermoniker,
+         "status": rec.status, "modulepath": rec.modulepath},
+        primarykey="moniker",
+        returnid=False,
+        conn=conn,
+        commit=False,
+        on_conflict="nothing",
+        conflict="moniker",
+        raise_on_error=True,
+    )
+    if result is not True:
+        raise RuntimeError(f"could not create Shop record {moniker}")
+    with conn.cursor() as cur:
+        database.execute(cur, database.query(
+            "select moniker, bankaccount, modulepath, ownermoniker, status, datecreated, dateupdated "
+            "from shop.__shop where moniker = :moniker",
+            moniker=moniker,
+        ))
+        row = cur.fetchone()
+    if row is None:
+        raise LookupError(f"Shop record {moniker} is missing after ensure")
+    return ShopRecord.from_row(row)
