@@ -113,6 +113,10 @@ class Listbox:
         }
         if self.custom_keys:
             self.key_handlers.update(self.custom_keys)
+        # X/x are reserved cancellation keys, like Escape. A menu that needs an
+        # X action can declare it as the default and handle the cancelled result.
+        self.key_handlers["X"] = self._handle_key_esc
+        self.key_handlers["x"] = self._handle_key_esc
 
     def set_items(self, items: List[ListboxItem]) -> None:
         """Replace the item list and reset navigation state.
@@ -368,9 +372,14 @@ class Listbox:
         page_items = self.fetchitems()
         next_idx = self._get_next_enabled_index(page_items, self._currentindex)
         if next_idx != -1:
-            self._position_from_prompt(self._currentindex)
-            self._display_item(page_items[self._currentindex], highlighted=False)
+            old_idx = self._currentindex
+            self._position_from_prompt(old_idx)
+            self._display_item(page_items[old_idx], highlighted=False)
             io.echo("{cha}", end="", flush=True)
+            skipped_rows = (next_idx - old_idx - 1) * self.itemheight
+            if skipped_rows > 0:
+                io.echo(f"{{cursordown:{skipped_rows}}}", end="", flush=True)
+                io.echo("{cha}", end="", flush=True)
             self._currentindex = next_idx
             self._display_item(page_items[self._currentindex], highlighted=True)
             return True

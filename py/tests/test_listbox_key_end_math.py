@@ -7,10 +7,9 @@ Covers:
   one row below it.
 """
 
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
-
 
 pytestmark = pytest.mark.unit
 
@@ -136,3 +135,68 @@ def test_handle_key_end_with_itemheight_two_uses_correct_displacement():
     assert not any(
         buggy_token in s for s in captured if isinstance(s, str)
     ), "the pre-Phase-4 buggy displacement ({cursordown:2}) must not appear"
+
+
+def test_key_down_navigates_without_selecting_at_the_last_item():
+    from bbsengine6 import listbox as listbox_module
+
+    lb = _build_listbox(
+        items_per_page=3,
+        item_height=1,
+        num_items=3,
+    )
+    for index, item in enumerate(lb.items):
+        item.pk = ("L", "U", "X")[index]
+
+    with patch.object(listbox_module.io, "echo", lambda *a, **k: None), \
+            patch.object(listbox_module.io, "setvar", lambda *a, **k: None):
+        assert lb.onkey("KEY_DOWN") is True
+        assert lb.currentindex == 1
+        assert lb.onkey("KEY_UP") is True
+        assert lb.currentindex == 0
+        assert lb.onkey("KEY_DOWN") is True
+        assert lb.onkey("KEY_DOWN") is True
+        assert lb.currentindex == 2
+        assert lb.onkey("KEY_DOWN") is True
+        assert lb.currentindex == 2
+        selected = lb.onkey("KEY_ENTER")
+
+    assert selected.status == "selected"
+    assert selected.item.pk == "X"
+
+
+@pytest.mark.parametrize("item_height", [1, 2])
+def test_key_down_skipping_disabled_rows_moves_the_paint_cursor_to_the_target(item_height):
+    from bbsengine6 import listbox as listbox_module
+
+    lb = _build_listbox(items_per_page=5, item_height=item_height, num_items=4)
+    for index, item in enumerate(lb.items):
+        item.pk = index
+    lb.items[1].disabled = True
+    lb.items[2].disabled = True
+    captured = []
+
+    with patch.object(listbox_module.io, "echo", lambda value, **kwargs: captured.append(value)), \
+            patch.object(listbox_module.io, "setvar", lambda *a, **k: None):
+        result = lb.onkey("KEY_DOWN")
+
+    assert result is True
+    assert lb.currentindex == 3
+    assert f"{{cursordown:{item_height * 2}}}" in captured
+
+
+@pytest.mark.parametrize("key", ["X", "x"])
+def test_x_and_escape_cancel_the_listbox_even_with_a_custom_x_key(key):
+    from bbsengine6.listbox import Listbox, ListboxItem, ListboxResult
+
+    args = MagicMock(debug=False)
+    items = [ListboxItem(content=f"item {i}") for i in range(2)]
+    lb = Listbox(
+        args,
+        items=items,
+        custom_keys={"X": lambda: ListboxResult("selected", items[0])},
+    )
+
+    result = lb.onkey(key)
+
+    assert result.status == "cancelled"
