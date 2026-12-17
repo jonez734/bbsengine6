@@ -1,0 +1,88 @@
+"""Listbox mode adapts menu_next options to the shared BBS Listbox."""
+
+import pytest
+from bbsengine6.listbox import ListboxResult
+from bbsengine6.menu_next import Choice, MenuOption, read_menu
+
+pytestmark = pytest.mark.unit
+
+
+class ScriptedListbox:
+    result = None
+    instances = []
+
+    def __init__(self, args, *, title, items, custom_keys):
+        self.args = args
+        self.title = title
+        self.items = items
+        self.custom_keys = custom_keys
+        self.instances.append(self)
+
+    def run(self, prompt):
+        self.prompt = prompt
+        result = type(self).result
+        return result(self) if callable(result) else result
+
+
+@pytest.fixture(autouse=True)
+def reset_listbox(monkeypatch):
+    ScriptedListbox.instances = []
+    ScriptedListbox.result = None
+    monkeypatch.setattr("bbsengine6.listbox.Listbox", ScriptedListbox)
+
+
+def test_listbox_selection_dispatches_action_and_returns_choice():
+    state = object()
+    args = object()
+    spec = [MenuOption("L", "Load", action=lambda selected: selected is state)]
+    ScriptedListbox.result = lambda listbox: ListboxResult("selected", listbox.items[0])
+
+    choice = read_menu(
+        "Choose: ", spec, state=state, mode="listbox", listbox_args=args, listbox_title="Ship"
+    )
+
+    instance = ScriptedListbox.instances[0]
+    assert choice == Choice("L", result=True)
+    assert instance.args is args
+    assert instance.title == "Ship"
+    assert instance.prompt == "Choose: "
+    assert [item.content for item in instance.items] == ["[L] Load"]
+
+
+def test_one_letter_alias_shortcut_selects_the_canonical_option():
+    exited = []
+    spec = [MenuOption("X", "Exit", aliases=("Q",), action=lambda _state: exited.append(True))]
+    ScriptedListbox.result = lambda listbox: listbox.custom_keys["q"]()
+
+    choice = read_menu("Choose: ", spec, mode="listbox")
+
+    assert choice == Choice("X")
+    assert exited == [True]
+
+
+def test_escape_uses_the_declared_default_option():
+    spec = [MenuOption("L", "Load"), MenuOption("X", "Exit", aliases=("Q",))]
+    ScriptedListbox.result = ListboxResult("cancelled")
+
+    choice = read_menu("Choose: ", spec, mode="listbox", default="Q")
+
+    assert choice == Choice("X")
+
+
+def test_escape_without_a_default_returns_empty_choice():
+    spec = [MenuOption("L", "Load")]
+    ScriptedListbox.result = ListboxResult("cancelled")
+
+    assert read_menu("Choose: ", spec, mode="listbox") == Choice("")
+
+
+def test_hidden_options_are_not_added_to_the_listbox():
+    spec = [
+        MenuOption("O", "Office", sysop_only=True),
+        MenuOption("X", "Exit"),
+    ]
+    ScriptedListbox.result = lambda listbox: ListboxResult("selected", listbox.items[0])
+
+    read_menu("Choose: ", spec, mode="listbox", state=type("Player", (), {"is_sysop": False})())
+
+    assert [item.pk for item in ScriptedListbox.instances[0].items] == ["X"]

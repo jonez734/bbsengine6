@@ -262,6 +262,8 @@ def read_menu(
     protected: tuple = PROTECTED_EXITS,
     refused: Any = None,
     reason_for: Any = None,
+    listbox_args: Any = None,
+    listbox_title: str = "Menu",
 ) -> Choice:
     """Read one command line and return the chosen option as a :class:`Choice`.
 
@@ -280,6 +282,9 @@ def read_menu(
         reader: the line reader, called with the same keyword arguments as
             ``io.inputstring``. Defaults to ``io.inputstring``. A hosting program
             passes its own so the menu reads through its terminal.
+        listbox_args: application args passed to the Listbox when ``mode`` is
+            ``"listbox"``. If omitted, ``state.args`` is used when available.
+        listbox_title: title shown by the Listbox in ``"listbox"`` mode.
 
     Invalid input beeps and re-prompts (``inputstring`` ``verify`` semantics).
     """
@@ -287,8 +292,21 @@ def read_menu(
         return _read_key(prompt, spec, state=state, check=check, default=default,
                          help=help, reader=reader, protected=protected,
                          refused=refused, reason_for=reason_for)
+    if mode == "listbox":
+        return _read_listbox(
+            prompt,
+            spec,
+            state=state,
+            check=check,
+            default=default,
+            help=help,
+            refused=refused,
+            reason_for=reason_for,
+            args=listbox_args if listbox_args is not None else getattr(state, "args", None),
+            title=listbox_title,
+        )
     if mode != "line":
-        raise ValueError(f"mode must be 'line' or 'key', not {mode!r}")
+        raise ValueError(f"mode must be 'line', 'key' or 'listbox', not {mode!r}")
 
     from ..io import inputstring as _default_reader
     from ..io.inputstring import Completer
@@ -332,6 +350,92 @@ def read_menu(
     if target.parser is None and args:
         raise ValueError(f"{line!r} takes no arguments")
     return Choice(opt.letter, namespace, sub)
+
+
+def _read_listbox(
+    prompt: str,
+    spec: Iterable[MenuOption],
+    *,
+    state: Any,
+    check,
+    default: str,
+    help: Any,
+    refused: Any,
+    reason_for: Any,
+    args: Any,
+    title: str,
+) -> Choice:
+    """Display visible options in a Listbox and dispatch the selected action.
+
+    Arrow/Enter selection is available alongside single-character option
+    letters and aliases. Escape selects ``default`` when one is declared;
+    otherwise it returns an empty Choice. Multi-character aliases are shown
+    through the list but are not direct key shortcuts.
+    """
+    from ..listbox import Listbox, ListboxItem, ListboxResult
+
+    options = visible_options(list(spec), state, check)
+    if not options:
+        return Choice("")
+
+    index = _index(options, state, check)
+    default_hit = index.get(default.lower()) if default else None
+    if default and default_hit is None:
+        raise ValueError(f"default {default!r} is not a visible listbox option")
+
+    items: list[ListboxItem] = []
+    option_by_id: dict[int, MenuOption] = {}
+    item_by_key: dict[str, ListboxItem] = {}
+    shortcuts: dict[str, ListboxItem] = {}
+    for opt in options:
+        item = ListboxItem(
+            content=f"[{opt.letter.upper()}] {opt.label}",
+            pk=opt.letter,
+            data=opt,
+        )
+        items.append(item)
+        option_by_id[id(item)] = opt
+        for shortcut in (opt.letter, *opt.aliases):
+            key = str(shortcut).upper()
+            item_by_key.setdefault(key.lower(), item)
+            if len(key) == 1:
+                shortcuts.setdefault(key, item)
+                shortcuts.setdefault(key.lower(), item)
+
+    custom_keys = {
+        key: (lambda item=item: ListboxResult("selected", item))
+        for key, item in shortcuts.items()
+    }
+    if callable(help):
+        def show_help():
+            help()
+            return ListboxResult("redraw")
+
+        custom_keys["KEY_F1"] = show_help
+
+    listbox_args = args if args is not None else argparse.Namespace(debug=False)
+    listbox = Listbox(
+        listbox_args,
+        title=title,
+        items=items,
+        custom_keys=custom_keys,
+    )
+    result = listbox.run(prompt)
+
+    selected_item = result.item if result.status == "selected" else None
+    if selected_item is None and result.status == "cancelled" and default_hit is not None:
+        selected_item = item_by_key.get(default.lower())
+    if selected_item is None:
+        return Choice("")
+
+    option = option_by_id.get(id(selected_item))
+    if option is None:
+        raise ValueError("listbox returned an item outside this menu")
+    action_result = option.action(state) if option.action is not None else None
+    if action_result is False and option.module_path and refused is not None:
+        reason = reason_for(option.module_path) if reason_for is not None else None
+        refused(option.module_path, reason or "failed")
+    return Choice(option.letter.upper(), result=action_result)
 
 
 def _read_key(
