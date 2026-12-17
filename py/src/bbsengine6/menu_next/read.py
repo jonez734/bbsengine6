@@ -2,11 +2,12 @@
 bbsengine6/menu_next/read.py
 Read one command from a menu.
 
-``read_menu`` reads a line with ``io.inputstring`` and resolves it against a
-list of ``MenuOption``s. Typed text may be a canonical key or an alias, in any
-case. The result is always the canonical key (``Choice.key``).
+``read_menu`` resolves a list of ``MenuOption``s in line, key, or listbox mode.
+Line mode reads with ``io.inputstring``; key mode reads through
+``io.inputchoice``; listbox mode adapts options to the shared BBS ``Listbox``.
+The result is always the canonical key (``Choice.key``).
 
-Rules:
+Line-mode rules:
   - The first word selects an option. Case-insensitive.
   - An option with ``subcommands`` takes its subcommand as the next word.
   - An option with a ``parser`` parses the rest of the line into
@@ -15,7 +16,8 @@ Rules:
   - Completion offers enabled first words, then enabled subcommand names.
 
 Import policy: as for the rest of ``menu_next``, no ``bbsengine6.util`` and
-no ``bbsengine6.database``. ``bbsengine6.io`` is permitted.
+no ``bbsengine6.database``. ``bbsengine6.io`` is permitted; ``bbsengine6.listbox``
+is imported only when listbox mode is requested.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ class Choice:
     ``game hit``), otherwise ``None``. ``args`` is the parsed
     ``argparse.Namespace`` when the option (or subcommand) has a parser,
     otherwise ``None``. ``result`` is what the option's ``action`` returned in
-    key mode, or ``None`` when the option has no action.
+    key or listbox mode, or ``None`` when the option has no action.
     """
 
     key: str
@@ -265,7 +267,7 @@ def read_menu(
     listbox_args: Any = None,
     listbox_title: str = "Menu",
 ) -> Choice:
-    """Read one command line and return the chosen option as a :class:`Choice`.
+    """Read a menu selection and return the chosen option as a :class:`Choice`.
 
     ``refused(module_path, reason)`` is called in key mode when the chosen option carries a ``module_path`` and its
     action returned a false result, meaning the module did not run. ``reason_for(module_path)`` supplies the reason
@@ -286,7 +288,9 @@ def read_menu(
             ``"listbox"``. If omitted, ``state.args`` is used when available.
         listbox_title: title shown by the Listbox in ``"listbox"`` mode.
 
-    Invalid input beeps and re-prompts (``inputstring`` ``verify`` semantics).
+    Line mode rejects invalid input through ``inputstring`` verification. Key
+    mode reads one key; listbox mode renders visible options and supports
+    keyboard selection plus one-character shortcuts.
     """
     if mode == "key":
         return _read_key(prompt, spec, state=state, check=check, default=default,
@@ -370,13 +374,16 @@ def _read_listbox(
     Arrow/Enter selection is available alongside single-character option
     letters and aliases. Escape selects ``default`` when one is declared;
     otherwise it returns an empty Choice. Multi-character aliases are shown
-    through the list but are not direct key shortcuts.
+    through the list but are not direct key shortcuts. Options with parsers or
+    subcommands are rejected because a listbox selection carries neither.
     """
     from ..listbox import Listbox, ListboxItem, ListboxResult
 
     options = visible_options(list(spec), state, check)
     if not options:
         return Choice("")
+    if any(option.parser is not None or option.subcommands for option in options):
+        raise ValueError("listbox mode does not support parsers or subcommands")
 
     index = _index(options, state, check)
     default_hit = index.get(default.lower()) if default else None

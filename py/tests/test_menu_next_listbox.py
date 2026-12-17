@@ -1,5 +1,7 @@
 """Listbox mode adapts menu_next options to the shared BBS Listbox."""
 
+import argparse
+
 import pytest
 from bbsengine6.listbox import ListboxResult
 from bbsengine6.menu_next import Choice, MenuOption, read_menu
@@ -86,3 +88,10 @@ def test_hidden_options_are_not_added_to_the_listbox():
     read_menu("Choose: ", spec, mode="listbox", state=type("Player", (), {"is_sysop": False})())
 
     assert [item.pk for item in ScriptedListbox.instances[0].items] == ["X"]
+
+
+def test_listbox_rejects_options_that_require_parser_arguments():
+    spec = [MenuOption("C", "Command", parser=argparse.ArgumentParser())]
+
+    with pytest.raises(ValueError, match="does not support parsers or subcommands"):
+        read_menu("Choose: ", spec, mode="listbox")
