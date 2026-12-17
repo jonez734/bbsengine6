@@ -183,7 +183,7 @@ def _table_identifier(table: str, args: Any = None):
     return sql.Identifier(table)
 
 
-def query(sql_template: str, *params: Any, **kwargs: Any) -> sql.SQL:
+def query(sql_template: str, *params: Any, args: Any = None, **kwargs: Any) -> sql.SQL:
     """Build a parameterized SQL query from readable string.
 
     Allows readable SQL like:
@@ -194,6 +194,8 @@ def query(sql_template: str, *params: Any, **kwargs: Any) -> sql.SQL:
     Args:
         sql_template: SQL with $schema.table identifiers and :name placeholders
         *params: Values for positional placeholders ($1, $2...)
+        args: Optional application args. When supplied, ``$engine.table`` is rewritten using
+             ``args.bbsengineschema`` (then ``args.databaseschema``), like database.insert/update.
         **kwargs: Values for named placeholders (:name)
 
     Returns:
@@ -255,6 +257,14 @@ def query(sql_template: str, *params: Any, **kwargs: Any) -> sql.SQL:
         identifier = match.group(1)
         if "." in identifier:
             schema, table_name = identifier.split(".", 1)
+            if schema == "engine" and args is not None:
+                try:
+                    schema = args.bbsengineschema
+                except AttributeError:
+                    try:
+                        schema = args.databaseschema
+                    except AttributeError:
+                        pass
             parts.append(sql.Identifier(schema, table_name))
         else:
             parts.append(sql.Identifier(identifier))
@@ -799,17 +809,19 @@ def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
         primarykey, mogrify, updatepk, commit, conn, pool (as before);
         where: dict of column:value, ANDed, matched with =. Replaces the primary key match when given;
         where_not: dict of column:value, ANDed, matched with <> (a guard, e.g. only change what differs);
+        return_count: True returns the affected row count instead of a success boolean;
         raise_on_error: True re-raises a database error (after rolling back on a passed conn). False (default) returns
         False, as before.
 
     Returns:
-      True on success, False on error (unless raise_on_error=True)
+      True on success, False on error (unless raise_on_error=True); with return_count=True, the row count on success.
     """
     primarykey = kwargs.get("primarykey", "id")
     _mogrify = kwargs.get("mogrify", False)
     updatepk = kwargs.get("updatepk", False)
     commit = kwargs.get("commit", True)
     raise_on_error = kwargs.get("raise_on_error", False) is True
+    return_count = kwargs.get("return_count", False) is True
     where = kwargs.get("where")
     where_not = kwargs.get("where_not") or {}
 
@@ -837,7 +849,7 @@ def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
             dat.append(convert_for_jsonb(v))
         query = query + sql.SQL(" where ") + sql.SQL(" and ").join(clauses)
 
-        if args.debug is True:
+        if getattr(args, "debug", False) is True:
             io.echo(
                 f"bbsengine6.database.update.150: dat types={[type(d).__name__ for d in dat]}",
                 level="debug",
@@ -846,7 +858,7 @@ def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
         cur.execute(query, dat)
         return cur.rowcount
 
-    if args.debug is True:
+    if getattr(args, "debug", False) is True:
         io.echo(f"bbsengine6.database.update.100: {items=}", level="debug")
     conn = kwargs.get("conn", None)
     if conn is None:
@@ -857,7 +869,7 @@ def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
         with connect(args, pool=pool) as conn:
             try:
                 with cursor(conn=conn) as cur:
-                    _work(cur)
+                    rowcount = _work(cur)
                     if commit is True:
                         conn.commit()
             except Exception as e:
@@ -865,10 +877,10 @@ def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
                 if raise_on_error:
                     raise
                 return False
-            return True
+            return rowcount if return_count else True
     try:
         with cursor(conn=conn) as cur:
-            _work(cur)
+            rowcount = _work(cur)
             if commit is True:
                 conn.commit()
     except Exception as e:
@@ -880,7 +892,7 @@ def update(args: Any, table: str, pk: Any, items: dict, **kwargs) -> bool:
         if raise_on_error:
             raise
         return False
-    return True
+    return rowcount if return_count else True
 
 def upsert(
     args: Any,
@@ -998,7 +1010,7 @@ def upsert(
 
         return True
 
-    if args.debug is True:
+    if getattr(args, "debug", False) is True:
         io.echo(
             f"bbsengine6.database.upsert.100: table={table}, items={items}, conflict={conflict_columns}",
             level="debug",
@@ -1058,7 +1070,7 @@ def insert(args: Any, table: str, items: dict, **kwargs: Any) -> int | bool:
 
     items_copy = copy.copy(items)
     columns = items_copy.keys()
-    if args.debug is True:
+    if getattr(args, "debug", False) is True:
         io.echo(f"bbsengine6.database.insert.140: {columns=}", level="debug")
 
     for k in list(items_copy.keys()):
