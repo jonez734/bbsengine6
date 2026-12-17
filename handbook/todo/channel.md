@@ -1,39 +1,35 @@
-# channel — remaining work
+# Channel — remaining operational checks
 
-Spec: [`../specs/channel.md`](../specs/channel.md). This file tracks what is still open.
-The rollout's completed phases are recorded in the spec's "Migration history".
+Canonical implementation and API contract: [`../specs/channel.md`](../specs/channel.md). The channel service, subscription
+state, announce-only/restricted access, mute handling, auto-seed, CLI, and WebSocket paths are implemented and covered by the
+tests listed in that spec.
 
 ## Operator follow-up
 
-Moved from `TODO_BBSENGINE6_CHANNEL.md`. Both need a deployed database, so they are not
-automated.
+These are manual production checks and require the target database; they are not automated in the unit suite.
 
-- [ ] Smoke test prod bootstrap: `python -m bbsengine6 startup --databasename zoid6dev --databaseuser $USER` (2026-10-09)
-- [ ] Smoke test `con`: `python -m bbsengine6 con channel-list --databasename zoid6dev --databaseuser $USER --moniker alice` (2026-10-09)
+- [ ] Smoke-test production startup/bootstrap:
+      `python -m bbsengine6.startup --databasename zoid6dev --databaseuser "$USER"`
+- [ ] Smoke-test the read-only channel CLI after bootstrap:
+      `console --databasename zoid6dev --databaseuser "$USER" channel --moniker alice list`
 
-## Pool lifetime
+`console` is the installed BBS Engine script. Global database options must precede the subcommand; channel verbs are nested
+under `channel` (for example, `channel list`), not named `channel-list`.
 
-The pool lifetime rule (`database.context_pool` yields the process's cached pool and never closes
-it) is in [`../../../specs/CONN_POOL_PATTERN.md`](../../../specs/CONN_POOL_PATTERN.md), under
-"Pool Lifetime". bbsengine6 holds the rule in code as `context_pool`.
+## Connection ownership
 
-- [x] `bbsengine6.console.main` uses `context_pool` in place of `with getpool`.
-- [x] The `demo_article2_givenyear`, `demo_listbox_cursor`, and `demo_listbox_masterdetail`
-      scripts use `context_pool`.
-- [x] `bbsengine6.message.service` calls `getpool(args).connection()` as a connection scope. It
-      does not close the pool, so it already satisfies the rule and is unchanged.
-- [ ] Other projects still wrap `getpool` in a `with` block. Tracked in each project's TODO, not
-      here: `empyre`, `murdermotel`, `asimov`, `letteredolive` (done), `achilles`, and `teos`.
+Channel service operations use scoped `database.connect(..., set_role=False)` contexts and do not retain or close a shared
+pool. Cross-project pool-lifetime rules are tracked in [`../../../specs/CONN_POOL_PATTERN.md`](../../../specs/CONN_POOL_PATTERN.md),
+not in this channel todo.
 
-## Pre-existing test failures
+## Resolved test failures
 
-Both fail on HEAD as well as on the working tree. Not caused by the pool work.
+- [x] `tests/test_console_member_add_edit.py::TestConfigureRoleSuperuserGuard::test_skips_privs_when_role_is_superuser`
+- [x] `tests/test_console_member_add_edit.py::TestConfigureRoleSuperuserGuard::test_runs_privs_when_role_is_not_superuser`
 
-- [ ] `tests/test_console_member_add_edit.py::TestConfigureRoleSuperuserGuard::test_skips_privs_when_role_is_superuser`
-- [ ] `tests/test_console_member_add_edit.py::TestConfigureRoleSuperuserGuard::test_runs_privs_when_role_is_not_superuser`
+Both tests pass on the current checkout.
 
 ## Related
 
-- [`../specs/channel.md`](../specs/channel.md) — the channel spec, including "Shout and
-  announcements".
-- [`menu_next.md`](menu_next.md) — menus, which announce through channels.
+- [`../specs/channel.md`](../specs/channel.md) — full channel behavior and test coverage.
+- [`menu_next.md`](menu_next.md) — menu/announcement integration.
