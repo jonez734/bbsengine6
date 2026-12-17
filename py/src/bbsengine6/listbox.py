@@ -66,12 +66,18 @@ class Listbox:
         custom_keys: Optional[dict[str, Callable[[], Optional[ListboxResult]]]] = None,
         hotkeys: Optional[dict[str, Callable[[], Optional[ListboxResult]]]] = None,
         itemclass: Optional[type] = None,
+        drawborder: bool = True,
+        drawshadow: bool = False,
+        shadow_offset: tuple[int, int] = (-1, 1),
         **kwargs: Any,
     ) -> None:
         self.args = args
         self.title = title
         self.itemsperpage = itemsperpage
         self.itemheight = itemheight
+        self.drawborder = bool(drawborder)
+        self.drawshadow = bool(drawshadow)
+        self.shadow_offset = self._validate_shadow_offset(shadow_offset)
         self.items = items if items is not None else []
         self.idle = idle
         self.custom_keys = custom_keys if custom_keys else {}
@@ -86,17 +92,25 @@ class Listbox:
         self._build_hotkey_map()
 
         self.terminalwidth = io.terminal.width()  # type: ignore
-        self.contentwidth = (
-            self.terminalwidth - self.BORDER_WIDTH_LEFT - self.BORDER_WIDTH_RIGHT
-        )
+        if self.drawborder:
+            self.contentwidth = (
+                self.terminalwidth - self.BORDER_WIDTH_LEFT - self.BORDER_WIDTH_RIGHT
+            )
+        else:
+            self.contentwidth = self.terminalwidth - 2
+        self.contentwidth = max(1, self.contentwidth)
         ##        logentry(
         ##            f"{self.contentwidth=} {self.terminalwidth=} {self.BORDER_WIDTH_LEFT=} {self.BORDER_WIDTH_RIGHT=}",
         ##            level="debug",
         ##        )
         self.totalwidth = (
-            self.contentwidth + self.BORDER_WIDTH_LEFT + self.BORDER_WIDTH_RIGHT
+            self.contentwidth
+            + (self.BORDER_WIDTH_LEFT + self.BORDER_WIDTH_RIGHT if self.drawborder else 2)
         )
         self.hline = f"{{hline:{self.contentwidth + self.BORDER_CORNER_WIDTH}}}"
+
+        if self.drawshadow:
+            self.itemsperpage = self._fit_itemsperpage(itemsperpage)
 
         self.numpages = max(1, int(ceil(len(self.items) / self.itemsperpage)))
 
@@ -117,6 +131,59 @@ class Listbox:
         # X action can declare it as the default and handle the cancelled result.
         self.key_handlers["X"] = self._handle_key_esc
         self.key_handlers["x"] = self._handle_key_esc
+
+    @staticmethod
+    def _validate_shadow_offset(offset: tuple[int, int]) -> tuple[int, int]:
+        if not isinstance(offset, (tuple, list)) or len(offset) != 2:
+            raise ValueError("shadow_offset must be a two-integer (x, y) tuple")
+        if any(type(value) is not int or value not in (-1, 0, 1) for value in offset):
+            raise ValueError("shadow_offset components must be -1, 0, or 1")
+        if offset == (0, 0):
+            raise ValueError("shadow_offset must move the shadow at least one cell")
+        return int(offset[0]), int(offset[1])
+
+    def _fit_itemsperpage(self, requested: int) -> int:
+        """Reserve terminal rows for the shadow, its border, and the prompt."""
+        try:
+            terminalheight = io.terminal.height()
+        except (AttributeError, OSError, TypeError, ValueError):
+            return requested
+        if not isinstance(terminalheight, int) or terminalheight <= 0:
+            return requested
+
+        if self.drawborder:
+            header_rows = 3 if self.title else 1
+            footer_rows = 1
+        else:
+            header_rows = 1 if self.title else 0
+            footer_rows = 0
+        top_shadow_rows = max(0, -self.shadow_offset[1])
+        bottom_shadow_rows = max(0, self.shadow_offset[1])
+        prompt_rows = 1
+        available = terminalheight - header_rows - footer_rows - top_shadow_rows - bottom_shadow_rows - prompt_rows
+        return min(requested, max(1, available // max(1, self.itemheight)))
+
+    def _shadow_space(self, width: int) -> str:
+        if width <= 0:
+            return ""
+        color = io.getvar("shadowcolor", "#000000")
+        return f"{{rgb:bg,{color}}}{' ' * width}{{/all}}"
+
+    def _row_prefix(self) -> str:
+        if self.drawshadow and self.shadow_offset[0] == -1:
+            return self._shadow_space(1)
+        return "{/all} "
+
+    def _row_suffix(self) -> str:
+        if self.drawshadow and self.shadow_offset[0] == 1:
+            return self._shadow_space(1)
+        return ""
+
+    def _draw_shadow_line(self) -> None:
+        start = 1 + self.shadow_offset[0]
+        width = self.contentwidth + (4 if self.drawborder else 0)
+        width = min(width, max(0, self.terminalwidth - start))
+        io.echo(f"{' ' * max(0, start)}{self._shadow_space(width)}", wordwrap=False)
 
     def set_items(self, items: List[ListboxItem]) -> None:
         """Replace the item list and reset navigation state.
@@ -234,49 +301,77 @@ class Listbox:
             ##                padded = truncated + "..."
             ##            else:
             padded = line + " " * (self.contentwidth - visible_len)
-            io.echo(
-                f" {{/all}}{{listbox.boxcolor}}{{vline}} {{cic}}{padded} {{/all}}{{listbox.boxcolor}}{{vline}}",
-                wordwrap=False,
-            )
+            if self.drawborder:
+                row = f"{self._row_prefix()}{{listbox.boxcolor}}{{vline}} {{cic}}{padded} {{/all}}{{listbox.boxcolor}}{{vline}}"
+            else:
+                row = f"{self._row_prefix()}{{cic}}{padded}"
+            io.echo(f"{row}{self._row_suffix()}{{/all}}", wordwrap=False)
 
     def _display_blank_line(self) -> None:
         for _ in range(self.itemheight):
-            io.echo(
-                f" {{/all}}{{listbox.boxcolor}}{{vline}} {' ' * self.contentwidth} {{listbox.boxcolor}}{{vline}}",
-                wordwrap=False,
-            )
+            if self.drawborder:
+                row = f"{self._row_prefix()}{{listbox.boxcolor}}{{vline}} {' ' * self.contentwidth} {{listbox.boxcolor}}{{vline}}"
+            else:
+                row = f"{self._row_prefix()}{' ' * self.contentwidth}"
+            io.echo(f"{row}{self._row_suffix()}{{/all}}", wordwrap=False)
+
+    def _display_plain_title(self) -> None:
+        centered = self.title.center(self.contentwidth)
+        io.echo(
+            f"{self._row_prefix()}{{listbox.titlecolor}}{centered}{self._row_suffix()}{{/all}}",
+            wordwrap=False,
+        )
 
     def _display_title_box(self) -> None:
         io.echo(
-            f"{{/all}} {{listbox.boxcolor}}{{ulcorner}}{self.hline}{{listbox.boxcolor}}{{urcorner}}"
+            f"{self._row_prefix()}{{listbox.boxcolor}}{{ulcorner}}{self.hline}{{listbox.boxcolor}}{{urcorner}}{self._row_suffix()}{{/all}}",
+            wordwrap=False,
         )
         width = self.contentwidth
         centered = self.title.center(width)
         io.echo(
-            f" {{/all}}{{listbox.boxcolor}}{{vline}} {{listbox.titlecolor}}{centered}{{/all}} {{listbox.boxcolor}}{{vline}}{{/all}}"
+            f"{self._row_prefix()}{{listbox.boxcolor}}{{vline}} {{listbox.titlecolor}}{centered}{{/all}} {{listbox.boxcolor}}{{vline}}{self._row_suffix()}{{/all}}",
+            wordwrap=False,
         )
 
     def _display_middle_border(self) -> None:
         io.echo(
-            f" {{/all}}{{listbox.boxcolor}}{{rtee}}{self.hline}{{listbox.boxcolor}}{{ltee}}"
+            f"{self._row_prefix()}{{listbox.boxcolor}}{{rtee}}{self.hline}{{listbox.boxcolor}}{{ltee}}{self._row_suffix()}{{/all}}",
+            wordwrap=False,
         )
 
     def _display_top_border(self) -> None:
         io.echo(
-            f" {{/all}}{{listbox.boxcolor}}{{ulcorner}}{self.hline}{{listbox.boxcolor}}{{urcorner}}"
+            f"{self._row_prefix()}{{listbox.boxcolor}}{{ulcorner}}{self.hline}{{listbox.boxcolor}}{{urcorner}}{self._row_suffix()}{{/all}}",
+            wordwrap=False,
         )
 
     def _display_bottom_border(self) -> None:
         io.echo(
-            f" {{/all}}{{listbox.boxcolor}}{{llcorner}}{self.hline}{{listbox.boxcolor}}{{lrcorner}}"
+            f"{self._row_prefix()}{{listbox.boxcolor}}{{llcorner}}{self.hline}{{listbox.boxcolor}}{{lrcorner}}{self._row_suffix()}{{/all}}",
+            wordwrap=False,
         )
 
+    def _display_shadow_line(self) -> None:
+        start = 1 + self.shadow_offset[0]
+        width = self.contentwidth + (4 if self.drawborder else 0)
+        width = min(width, max(0, self.terminalwidth - start))
+        if width:
+            io.echo(f"{' ' * max(0, start)}{self._shadow_space(width)}", wordwrap=False)
+
     def _display(self) -> None:
-        if self.title:
-            self._display_title_box()
-            self._display_middle_border()
-        else:
-            self._display_top_border()
+        if self.drawshadow and self.shadow_offset[1] < 0:
+            for _ in range(-self.shadow_offset[1]):
+                self._display_shadow_line()
+
+        if self.drawborder:
+            if self.title:
+                self._display_title_box()
+                self._display_middle_border()
+            else:
+                self._display_top_border()
+        elif self.title:
+            self._display_plain_title()
 
         page_items = self.fetchitems()
         for i in range(self.itemsperpage):
@@ -288,7 +383,11 @@ class Listbox:
             else:
                 self._display_blank_line()
 
-        self._display_bottom_border()
+        if self.drawborder:
+            self._display_bottom_border()
+        if self.drawshadow and self.shadow_offset[1] > 0:
+            for _ in range(self.shadow_offset[1]):
+                self._display_shadow_line()
 
     def _highlight_item(self, item_index: int) -> None:
         """Highlight the item at item_index on current page."""
@@ -300,8 +399,11 @@ class Listbox:
             io.echo("{restorecursor}", end="", flush=True)
 
     def _redraw_content_area(self) -> None:
+        footer_rows = (1 if self.drawborder else 0) + (
+            max(0, self.shadow_offset[1]) if self.drawshadow else 0
+        )
         io.echo(
-            f"{{cursorup:{self.itemsperpage * self.itemheight + 1}}}",
+            f"{{cursorup:{self.itemsperpage * self.itemheight + footer_rows}}}",
             end="",
             flush=True,
         )
@@ -555,7 +657,10 @@ class Listbox:
         return False
 
     def _cursor_moves_to_item(self, item: int) -> int:
-        return (self.itemsperpage - item) * self.itemheight + 1
+        footer_rows = (1 if self.drawborder else 0) + (
+            max(0, self.shadow_offset[1]) if self.drawshadow else 0
+        )
+        return (self.itemsperpage - item) * self.itemheight + footer_rows
 
     def run(self, prompt: str) -> ListboxResult:
         if not self.items and not getattr(self, "_lazy_load", False):

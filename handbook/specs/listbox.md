@@ -45,6 +45,9 @@ Listbox(
     items: Optional[List[ListboxItem]] = None,
     idle: Optional[Callable[[], Optional[ListboxResult] | bool]] = None,
     custom_keys: Optional[Dict[str, Callable[[], Optional[ListboxResult]]]] = None,
+    drawborder: bool = True,
+    drawshadow: bool = False,
+    shadow_offset: tuple[int, int] = (-1, 1),
     **kwargs,
 ) -> None
 ```
@@ -77,6 +80,9 @@ passing the same key name.
 |-----------------------------|---------------|---------|-------------------------------------------------------------------|
 | `itemsperpage`              | `int`         | 20      | Number of items per page (disabled or otherwise)                  |
 | `itemheight`                | `int`         | 1       | Uniform height of each item in rows                               |
+| `drawborder`                | `bool`        | `True`  | Draw the normal listbox frame                                     |
+| `drawshadow`                | `bool`        | `False` | Draw the offset shadow independently of the frame                  |
+| `shadow_offset`             | `tuple[int,int]` | `(-1,1)` | One-cell `(x,y)` shadow direction; components are -1, 0, or 1 |
 | `GETCH_TIMEOUT`             | `float`       | 0.25    | Key input timeout in seconds                                      |
 | `BOTTOM_BORDER_HEIGHT`      | `int`         | 1       | Height of the bottom border line                                  |
 | `CONTENT_PADDING`           | `int`         | 4       | Horizontal padding for item content (borders + spacing)           |
@@ -86,6 +92,11 @@ passing the same key name.
 | `title`                     | `str`         | `""`    | Title displayed at top of widget                                  |
 | `idle`                      | callable      | `None`  | Called on idle keypress; see [onkey() semantics](#onkey-semantics) |
 | `custom_keys`               | `Dict[str, Callable[[], Optional[ListboxResult]]]` | `None` | Merged into `key_handlers` after the standard handlers |
+
+`drawborder` and `drawshadow` are independent. A shadow may be drawn even when the frame is hidden. Its color comes from
+the `shadowcolor` echo variable (default `#000000`); `shadow_offset=(-1, 1)` draws a one-cell shadow on the left and
+bottom. When a shadow adds rows, `itemsperpage` is reduced as needed to leave room for the shadow and prompt. The built-in
+row renderer honors these flags; a custom `ListboxItem.display` callback owns its own row decoration.
 
 `note: listbox_next` is a UI widget component, not a bbsengine6
 module. It is exempt from the standard lifecycle functions

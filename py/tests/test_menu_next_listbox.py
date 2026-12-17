@@ -13,11 +13,15 @@ class ScriptedListbox:
     result = None
     instances = []
 
-    def __init__(self, args, *, title, items, custom_keys):
+    def __init__(self, args, *, title, items, custom_keys, drawborder=True, drawshadow=False,
+                 shadow_offset=(-1, 1)):
         self.args = args
         self.title = title
         self.items = items
         self.custom_keys = custom_keys
+        self.drawborder = drawborder
+        self.drawshadow = drawshadow
+        self.shadow_offset = shadow_offset
         self.instances.append(self)
 
     def run(self, prompt):
@@ -49,6 +53,28 @@ def test_listbox_selection_dispatches_action_and_returns_choice():
     assert instance.title == "Ship"
     assert instance.prompt == "Choose: "
     assert [item.content for item in instance.items] == ["[L] Load"]
+    assert instance.drawborder is True
+    assert instance.drawshadow is False
+    assert instance.shadow_offset == (-1, 1)
+
+
+def test_listbox_display_flags_are_forwarded():
+    spec = [MenuOption("L", "Load")]
+    ScriptedListbox.result = lambda listbox: ListboxResult("selected", listbox.items[0])
+
+    read_menu(
+        "Choose: ",
+        spec,
+        mode="listbox",
+        drawborder=False,
+        drawshadow=True,
+        shadow_offset=(1, -1),
+    )
+
+    instance = ScriptedListbox.instances[0]
+    assert instance.drawborder is False
+    assert instance.drawshadow is True
+    assert instance.shadow_offset == (1, -1)
 
 
 def test_one_letter_alias_shortcut_selects_the_canonical_option():

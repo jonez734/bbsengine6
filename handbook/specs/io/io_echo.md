@@ -141,7 +141,9 @@ setvar("myname", "{bold}John{/bold}")
 echo("Hello {myname}")  # Expands to Hello John (bold)
 ```
 
-Predefined variables in `_skin` dict for UI theming.
+Predefined variables in `_skin` dict for UI theming. `shadowcolor` defaults to `#000000`; the shared Listbox uses it as
+the RGB background color for its optional drop shadow. It can be changed per interaction with
+`setvar("shadowcolor", "#RRGGBB")`.
 
 ### 8. Emojis
 

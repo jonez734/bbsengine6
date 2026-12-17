@@ -82,7 +82,8 @@ Help screens use it to show disabled entries dimmed with `menu.item.disabled`.
 ### `read_menu`
 
 `read_menu(prompt, spec, *, state=None, check=None, default="", help=None, reader=None, mode="line",
-protected=("X", "Q"), listbox_args=None, listbox_title="Menu") -> Choice` reads a command line,
+protected=("X", "Q"), listbox_args=None, listbox_title="Menu", drawborder=True,
+drawshadow=False, shadow_offset=(-1, 1)) -> Choice` reads a command line,
 one key, or a selection from the shared Listbox in line, key, and listbox modes respectively.
 
 In line mode, the line is read with `reader`, which is called with the same keyword arguments as
@@ -176,6 +177,10 @@ the list.
 
 - `listbox_title` supplies the Listbox title. `listbox_args` supplies the host's args object; when
   omitted, `state.args` is used if present, otherwise a quiet default Namespace is passed.
+- `drawborder` controls the frame and defaults to `True`. `drawshadow` defaults to `False` and is independent of the
+  frame. `shadow_offset` defaults to `(-1, 1)` and accepts one-cell components from -1 to 1.
+- The shadow reads the `shadowcolor` echo variable (default `#000000`). `drawshadow=True` reserves rows for its offset so
+  the box and prompt do not clip.
 - `default` must name a visible key or alias. Escape and the reserved `X`/`x` shortcuts select that
   default; without a default they return `Choice("")`. Enter selects the currently highlighted row.
 - `visible_options` is applied before building the list, so gated options are absent from both rows
@@ -186,8 +191,9 @@ the list.
   optional `refused`/`reason_for` callbacks are honored as in key mode.
 - `help`, when callable, is bound to F1 and the Listbox is redrawn after it returns.
 
-The Ship action menu in Empyre is the reference consumer. Its X row remains in the list for
-arrow/Enter selection, Q is a direct alias, and Escape or X maps to the declared X default action.
+The Ship action menu in Empyre is the reference consumer. It enables `drawshadow=True` with the default left/bottom
+offset. Its X row remains in the list for arrow/Enter selection, Q is a direct alias, and Escape or X maps to the declared
+X default action.
 
 ### Building a menu from a host's commands
 

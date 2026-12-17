@@ -266,6 +266,9 @@ def read_menu(
     reason_for: Any = None,
     listbox_args: Any = None,
     listbox_title: str = "Menu",
+    drawborder: bool = True,
+    drawshadow: bool = False,
+    shadow_offset: tuple[int, int] = (-1, 1),
 ) -> Choice:
     """Read a menu selection and return the chosen option as a :class:`Choice`.
 
@@ -287,6 +290,9 @@ def read_menu(
         listbox_args: application args passed to the Listbox when ``mode`` is
             ``"listbox"``. If omitted, ``state.args`` is used when available.
         listbox_title: title shown by the Listbox in ``"listbox"`` mode.
+        drawborder: whether listbox mode draws the normal frame.
+        drawshadow: whether listbox mode draws a shadow independently of the frame.
+        shadow_offset: one-cell (x, y) shadow direction; defaults to left/bottom.
 
     Line mode rejects invalid input through ``inputstring`` verification. Key
     mode reads one key; listbox mode renders visible options and supports
@@ -308,7 +314,12 @@ def read_menu(
             reason_for=reason_for,
             args=listbox_args if listbox_args is not None else getattr(state, "args", None),
             title=listbox_title,
+            drawborder=drawborder,
+            drawshadow=drawshadow,
+            shadow_offset=shadow_offset,
         )
+    if drawborder is not True or drawshadow or shadow_offset != (-1, 1):
+        raise ValueError("drawborder, drawshadow, and shadow_offset are only valid in listbox mode")
     if mode != "line":
         raise ValueError(f"mode must be 'line', 'key' or 'listbox', not {mode!r}")
 
@@ -368,6 +379,9 @@ def _read_listbox(
     reason_for: Any,
     args: Any,
     title: str,
+    drawborder: bool,
+    drawshadow: bool,
+    shadow_offset: tuple[int, int],
 ) -> Choice:
     """Display visible options in a Listbox and dispatch the selected action.
 
@@ -426,6 +440,9 @@ def _read_listbox(
         title=title,
         items=items,
         custom_keys=custom_keys,
+        drawborder=drawborder,
+        drawshadow=drawshadow,
+        shadow_offset=shadow_offset,
     )
     result = listbox.run(prompt)
 
