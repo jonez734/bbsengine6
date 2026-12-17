@@ -39,7 +39,6 @@ import json
 import sys
 from typing import Any, Dict, List, Optional
 
-from bbsengine6 import database, io
 from bbsengine6.services.channel import ChannelService
 
 
@@ -156,6 +155,16 @@ def cmd_remove_announcer(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def init(args: argparse.Namespace, **kwargs: dict) -> bool | None:
+    """The console wrapper owns session setup; channel CLI has no extra initialization."""
+    return True
+
+
+def access(args: argparse.Namespace, op: str, **kwargs: dict) -> bool | None:
+    """Allow the CLI entrypoint; ChannelService enforces actor authority for mutations."""
+    return True
+
+
 _VERBS = {
     "create": cmd_create,
     "list": cmd_list,
@@ -166,14 +175,25 @@ _VERBS = {
 }
 
 
-def buildargs(parser: Optional[argparse.ArgumentParser] = None, **kwargs):
+def buildargs(args: argparse.Namespace, **kwargs: dict) -> argparse.ArgumentParser | None:
     """Build (or extend) an argparse parser with the channel subcommand tree.
 
     Adds a top-level ``channel`` subcommand and the verb catalog above.
     Returns the (possibly new) parser.
     """
-    if parser is None:
-        parser = argparse.ArgumentParser(prog="con channel")
+    parser = argparse.ArgumentParser(prog="console channel")
+    # ``console`` parses global DB options before the subcommand, then module.run
+    # reparses only the channel's remaining argv. Carry those parsed defaults
+    # forward so ChannelService does not receive database defaults such as
+    # NEEDINFO.
+    if args is not None:
+        parser.set_defaults(
+            **{
+                name: value
+                for name, value in vars(args).items()
+                if name not in {"subcommand", "subargs"}
+            }
+        )
     parser.add_argument(
         "--moniker",
         required=True,

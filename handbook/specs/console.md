@@ -86,9 +86,20 @@ python -m bbsengine6.console checksuperuser
 # CLI for messaging operations.
 ```
 
-`python -m bbsengine6.startup` is the recommended entry point for
-engine bring-up; the console subcommands are operator tools, not
-init plumbing.
+The installed `bbsengine6` package command exposes two non-interactive
+operations:
+
+- `bbsengine6 --install [database options]` runs the staged engine bootstrap.
+  It creates/updates database objects and must connect as a PostgreSQL
+  superuser. This is the fresh-install path; the existing
+  `python -m bbsengine6.startup` entry point remains a bootstrap-compatible
+  invocation.
+- `bbsengine6 --startup [database options]` performs a read-only check against
+  `sql/objects.json`. It returns 0 only when all required BBS Engine objects
+  exist, otherwise returns 1 and lists missing objects. It is suitable for the
+  service role and does not run bootstrap DDL.
+
+The `console` subcommands remain operator tools, not init plumbing.
 
 ## Interactive menu
 
@@ -209,9 +220,10 @@ The console has no login step. It identifies the member from the Unix login
 (`member.getcurrentmoniker`). When that finds nothing, the console still runs,
 and the notice is how the sysop learns why member features are missing.
 
-## Startup and the migration
+## Bootstrap stages and the migration
 
-The startup check (`python -m bbsengine6.startup --databasename <db>`) runs
+The bootstrap (`bbsengine6 --install --databasename <db>`, or the compatible
+`python -m bbsengine6.startup --databasename <db>` invocation) runs
 `stage_zero`, then `stage_one`, `engine`, and `bank`. `stage_one` runs
 `checkclasses`, which imports each classlist entry whose class is missing.
 

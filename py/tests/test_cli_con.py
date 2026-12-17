@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import sys
 from contextlib import redirect_stdout
 from unittest.mock import MagicMock
 
@@ -36,7 +35,7 @@ def mock_service(monkeypatch):
 
 def _run_argv(argv: list[str]) -> tuple[int, str]:
     """Run ``con channel <verb> ...`` end-to-end and capture stdout JSON."""
-    parser = channel_module.buildargs()
+    parser = channel_module.buildargs(argparse.Namespace())
     args = parser.parse_args(argv)
     buf = io.StringIO()
     with redirect_stdout(buf):
@@ -46,6 +45,40 @@ def _run_argv(argv: list[str]) -> tuple[int, str]:
             rc = e.code if isinstance(e.code, int) else 1
     output = buf.getvalue().strip()
     return rc, output
+
+
+def test_channel_module_matches_bbsengine_runmodule_contract():
+    from bbsengine6 import module as module_runner
+
+    args = argparse.Namespace(debug=False)
+    assert module_runner.check(args, "bbsengine6.console.channel") is True
+
+
+def test_channel_child_parser_inherits_parent_database_options():
+    parent = argparse.Namespace(
+        databasename="zoid6test",
+        databasehost="db.example.test",
+        databaseport=5544,
+        databaseuser="alice",
+        databasepassword=None,
+        databaseschema="app",
+        bbsengineschema="engine",
+        debug=True,
+        verbose=True,
+        subcommand="channel",
+        subargs=["--moniker", "alice", "list"],
+    )
+
+    args = channel_module.buildargs(parent).parse_args(["--moniker", "alice", "list"])
+
+    assert args.databasename == "zoid6test"
+    assert args.databasehost == "db.example.test"
+    assert args.databaseport == 5544
+    assert args.databaseuser == "alice"
+    assert args.databaseschema == "app"
+    assert args.bbsengineschema == "engine"
+    assert args.debug is True
+    assert args.verbose is True
 
 
 class TestChannelCLI:
@@ -183,7 +216,7 @@ class TestChannelCLI:
 
     def test_missing_moniker_exits(self, mock_service):
         """No --moniker flag -> SystemExit with non-zero code."""
-        parser = channel_module.buildargs()
+        parser = channel_module.buildargs(argparse.Namespace())
         with pytest.raises(SystemExit):
             parser.parse_args(["list"])
 
