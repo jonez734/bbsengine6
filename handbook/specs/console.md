@@ -98,6 +98,10 @@ operations:
   `sql/objects.json`. It returns 0 only when all required BBS Engine objects
   exist, otherwise returns 1 and lists missing objects. It is suitable for the
   service role and does not run bootstrap DDL.
+- `bbsengine6 console [console arguments]` runs the same console frontend as
+  the standalone `console` script. Arguments after `console` are passed
+  through unchanged; for example,
+  `bbsengine6 console --databasename zoid6 channel --moniker alice list`.
 
 The `console` subcommands remain operator tools, not init plumbing.
 

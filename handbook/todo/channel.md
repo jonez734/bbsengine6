@@ -17,13 +17,19 @@ database is `zoid6test`.
       check. The installed executable is generated from `pyproject.toml`; `python -m bbsengine6.startup` instead runs
       the privileged bootstrap path (`stage_zero`) and is not a substitute for this check.
 - [x] Read-only channel CLI on `zoid6test`:
-      `console --databasename zoid6test --databaseuser "$USER" channel --moniker alice list`
+      `bbsengine6 console --databasename zoid6test --databaseuser "$USER" channel --moniker alice list`
       Returned `success: true` and the channel list. In this non-member sandbox shell, the console bottom bar also emitted
-      no-member/`NEEDINFO` connection warnings; that did not prevent the channel query from succeeding. Recheck from a
-      mapped operator login for a clean production-style transcript.
+      no-member/`NEEDINFO` connection warnings, and module dispatch warned that the child parser re-parses its argv;
+      neither prevented the channel query from succeeding. Recheck from a mapped operator login for a clean
+      production-style transcript.
 
-`bbsengine6` and `console` are installed BBS Engine scripts. Global database options must precede the `console` subcommand;
-channel verbs are nested under `channel` (for example, `channel list`), not named `channel-list`.
+`bbsengine6` is the package command, and `console` remains available both as its subcommand and as a standalone script.
+For `bbsengine6 console`, pass console-wide database options after `console` and before the console command; pass channel
+options after `channel`. For example:
+
+`bbsengine6 console --databasename zoid6test --databaseuser "$USER" channel --moniker alice list`
+
+Channel verbs are nested under `channel` (for example, `channel list`), not named `channel-list`.
 
 ## Connection ownership
 
