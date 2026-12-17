@@ -12,6 +12,9 @@ Finished work is described in the spec, not here.
 - `visible_options` gains the `sysop_only` and `check` gates; `menu_entries` returns enabled flags
   for help (`75132d2`).
 - `read_menu` and `Choice` for alias-aware command entry (`ed6bdda`), with tests (`7f97b9e`).
+- `read_menu(mode="listbox")` adapts `MenuOption`s to the shared Listbox; visible options, labels,
+  one-character shortcuts/aliases, Escape defaults, actions, and F1 help are covered by
+  `py/tests/test_menu_next_listbox.py` (`db41f10`).
 - `menu.item.enabled` / `menu.item.disabled` skin keys match `listbox.item.*` (`fd04d09`,
   `a25c76e`).
 

@@ -24,8 +24,9 @@ A shop is named by its moniker. Nothing in `bbsengine6.shop` names a shop, so an
 - `shop.shop_item` and `shop.shop_storage`: the views, with `dateupdatedlocal` in the viewer's timezone.
 
 There is no hotkey in the shared item record. A key is menu UI: a game's prompt or menu chooses its own keys. The
-Iron Works item prompt uses tab completion and unique-prefix matching, with no key shortcut. `menu_next` and the
-listbox may supply keys later; that is not built.
+Iron Works item prompt uses tab completion and case-insensitive resolution: exact names win, then a prefix is accepted
+only when unique. If an exact name is also a prefix of another catalog item, the prompt confirms that exact choice before
+continuing; an ambiguous non-exact prefix lists its matches. Menu/listbox shortcuts are not Shop item hotkeys.
 
 ## Prices: two rules, documented on purpose
 

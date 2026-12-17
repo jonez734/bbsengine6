@@ -3,8 +3,8 @@
 ## Status
 
 Implemented in bbsengine6. `menu_next` holds the menu-option layer: `MenuOption`, the
-visibility filter `visible_options`, and the command reader `read_menu`. A menu is a `Registry` of
-`MenuOption`s. There is no process-wide menu registry.
+visibility filter `visible_options`, and `read_menu` with line, key, and listbox modes. A menu is a
+`Registry` of `MenuOption`s. There is no process-wide menu registry.
 
 - `bbsengine6/py/src/bbsengine6/menu_next/options.py` — `MenuOption`.
 - `bbsengine6/py/src/bbsengine6/menu_next/visibility.py` — `visible_options`, `menu_entries`.
@@ -12,8 +12,8 @@ visibility filter `visible_options`, and the command reader `read_menu`. A menu 
 - `bbsengine6/py/src/bbsengine6/registry.py` — the generic `Registry` the menus are built on.
 - `bbsengine6/py/src/bbsengine6/io/echo.py` — the `menu.item.enabled` / `menu.item.disabled` skin keys.
 
-The casino client menu (`casino/src/casino/client/menu.py`) is the first full consumer; empyre's main
-menu (`empyre/src/empyre/main.py`) is a key-mode consumer. Remaining consumer work is tracked in
+The casino client menu (`casino/src/casino/client/menu.py`) and Empyre menus consume `menu_next`.
+Empyre's Ship action menu uses listbox mode. Remaining consumer work is tracked in
 [`handbook/todo/menu_next.md`](../todo/menu_next.md).
 
 ## Design
@@ -82,14 +82,14 @@ Help screens use it to show disabled entries dimmed with `menu.item.disabled`.
 ### `read_menu`
 
 `read_menu(prompt, spec, *, state=None, check=None, default="", help=None, reader=None, mode="line",
-protected=("X", "Q")) -> Choice` reads one command line in line mode (the default), or one key in key
-mode (see [Key mode](#key-mode)).
+protected=("X", "Q"), listbox_args=None, listbox_title="Menu") -> Choice` reads a command line,
+one key, or a selection from the shared Listbox in line, key, and listbox modes respectively.
 
-The line is read with `reader`, which is called with the same keyword arguments as
-`io.inputstring` (`verify`, `completer`, `help`). It defaults to `io.inputstring`. A hosting
-program passes its own reader so the menu reads through its terminal. The menu rules are the
-same either way: `verify` decides what is accepted, so a rejected line beeps and re-prompts in
-both cases.
+In line mode, the line is read with `reader`, which is called with the same keyword arguments as
+`io.inputstring` (`verify`, `completer`, `help`). It defaults to `io.inputstring`. A hosting program
+passes its own reader so the menu reads through its terminal. Key mode accepts an
+`io.inputchoice`-shaped reader. Listbox mode uses `bbsengine6.listbox.Listbox` and does not use
+`reader`.
 
 Resolution:
 
@@ -108,7 +108,7 @@ Input rules:
   invalid when the key or subcommand is unknown or disabled, the quoting is unbalanced, the
   parser rejects the arguments, or extra words follow a parser-less entry.
 - A parser that calls `sys.exit` is caught, so a bad argument never ends the session.
-- An empty line returns `default` when one is given. `default` must be a key in the menu, or
+- An empty line returns `default` when one is given in line mode. `default` must be a key in the menu, or
   `read_menu` raises `ValueError`.
 - An alias resolves to its key only when the alias is listed on the entry. Exit aliases follow the
   protected-exit rule in [Key mode](#key-mode): `Q` is an alias of the protected `X` only when `X`
@@ -119,11 +119,11 @@ subcommands and a space, it offers that entry's enabled subcommand names.
 
 `Choice(key, args=None, subcommand=None, result=None)`:
 
-- `key` — the canonical stored key. An alias is never returned. In key mode it is uppercase.
+- `key` — the canonical stored key. An alias is never returned. In key and listbox modes it is uppercase.
 - `subcommand` — the subcommand name, or `None`.
 - `args` — the parsed `argparse.Namespace`, or `None` when no parser applies.
-- `result` — in key mode, the value the matched entry's `action` returned, or `None` when it has no
-  action. Line mode always leaves it `None`.
+- `result` — in key or listbox mode, the value the matched entry's `action` returned, or `None` when
+  it has no action. Line mode always leaves it `None`.
 
 Dispatch (for example, sending `bet` to `game bet` or `poker bet`) is the caller's job. It uses
 `key`, `subcommand`, and the seated table's game type.
@@ -165,6 +165,29 @@ ROOT = (
 choice = read_menu("casino [BSXQ]: ", ROOT, state=args, mode="key", default="X",
                    reader=io.inputchoice)
 ```
+
+### Listbox mode
+
+`read_menu(..., mode="listbox")` presents the visible options using the shared
+`bbsengine6.listbox.Listbox` widget. Each row displays the option key and label (for example,
+`[L] Load`). The user can move with the Listbox navigation keys and select with Enter. A one-letter
+option key or alias also selects that option immediately; longer aliases remain available through
+the list.
+
+- `listbox_title` supplies the Listbox title. `listbox_args` supplies the host's args object; when
+  omitted, `state.args` is used if present, otherwise a quiet default Namespace is passed.
+- `default` must name a visible key or alias. Escape selects that default; without a default, Escape
+  returns `Choice("")`. Enter selects the currently highlighted row.
+- `visible_options` is applied before building the list, so gated options are absent from both rows
+  and direct key shortcuts.
+- Listbox rows represent action choices only; options with parsers or subcommands are refused because
+  a listbox selection cannot provide command arguments or choose a nested verb.
+- The selected option's `action` runs with `state`. Its return value is `Choice.result`, and the
+  optional `refused`/`reason_for` callbacks are honored as in key mode.
+- `help`, when callable, is bound to F1 and the Listbox is redrawn after it returns.
+
+The Ship action menu in Empyre is the reference consumer. Its X row remains in the list, Q is a direct
+alias for that row, and Escape maps to the declared X default.
 
 ### Building a menu from a host's commands
 
@@ -227,6 +250,8 @@ The same letter may appear in two scopes; each scope is its own namespace.
   `menu_entries`.
 - `bbsengine6/py/tests/test_menu_next_read.py` — `read_menu`: aliases, alias subcommands, parser
   success and failure, extra words, subcommand gating, completion, `default`, and the `check` gate.
+- `bbsengine6/py/tests/test_menu_next_listbox.py` — listbox selection, aliases, cancellation/default,
+  and visibility filtering.
 - `bbsengine6/py/tests/test_echo_menu_item_skin.py` — the `menu.item.*` skin keys.
 
 ## See also

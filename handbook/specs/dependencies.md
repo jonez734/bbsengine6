@@ -41,7 +41,7 @@ between `bbsengine6.*` packages / sub-packages.
 | `bbsengine6.blurb` | `bbsengine6.database`, `bbsengine6.util` |
 | `bbsengine6.folder` | `bbsengine6.database`, `bbsengine6.util` |
 | `bbsengine6.menu` | `bbsengine6.util`, `bbsengine6.io`, `bbsengine6.database` |
-| `bbsengine6.menu_next` | `bbsengine6.io` (`read_menu` only; `options` and `visibility` import nothing) |
+| `bbsengine6.menu_next` | `bbsengine6.io` (line/key reader at call time); `bbsengine6.listbox` (listbox mode at call time; lazy import) |
 | `bbsengine6.bottombar` | `bbsengine6.module`, `bbsengine6.database`, `bbsengine6.io` |
 | `bbsengine6.editor` | `bbsengine6.util`, `bbsengine6.screen`, `bbsengine6.io`, `bbsengine6.member` |
 | `bbsengine6.screen` | `bbsengine6.io` (re-export shim) |
@@ -148,8 +148,9 @@ input.py  ─┘
 ```
 
 Widgets query `database` for paginated lists and use `util` for
-formatting. `menu_next` is a separate, dependency-free
-`MenuOption` registry.
+formatting. `menu_next` option and visibility definitions are dependency-free;
+`read_menu` lazily uses `io` for line/key modes and `bbsengine6.listbox` for
+listbox mode. None of those menu paths imports `database` or `util`.
 
 ### 2.4 Module System → Everything
 

@@ -1,46 +1,31 @@
-# shop: generic record and trade
+# Shop: generic record and trade APIs
 
-Spec: [`../specs/shop.md`](../specs/shop.md). bbsengine6 owns the generic shop code; empyre
-keeps its town row and menu data. Settled: empyre references shop, never the reverse.
-bbsengine6 never creates bank accounts; the caller does.
+Status: implemented. The canonical contract is in [`../specs/shop.md`](../specs/shop.md).
+This file replaces the early API sketch, whose `buy`/`sell` signature and standalone `insert()` /
+`update()` methods were not the shipped contract.
 
-## 1. ShopRecord and ensure_shop (lib.py)
+## Record
 
-Tests first:
+- [x] `ShopRecord` is a validated dataclass for `shop.__shop`.
+- [x] `ensure_shop(conn, moniker, bankaccount, modulepath, ownermoniker=None)` validates the existing Bank account,
+  inserts idempotently, reads back the persisted row, and leaves commit/rollback to its caller.
+- [x] No standalone `insert()` or generic `update()` is exposed; `ensure_shop()` is the supported creation path and Shop
+  owner changes use the owner API.
 
-- [x] `ShopRecord` rejects an empty moniker
-- [x] `ShopRecord` rejects a status outside the allowed set (`open`, `closed`)
-- [x] `ShopRecord.from_row` reads a dict row and a tuple row
-- [ ] `insert(conn)` writes one row (not yet a separate function; `ensure_shop` writes it)
-- [x] `ensure_shop` on an existing moniker changes nothing (on conflict do nothing)
-- [ ] `update(conn, **changes)` writes only the changed fields and sets `dateupdated`
-- [ ] `ensure_shop(conn, moniker, bankaccount, modulepath, ownermoniker=None, status="open")` creates the row if missing and is idempotent
-- [x] `ensure_shop` does not create a bank account (test: no `bank.__account` row written)
+## Items, stock, and trade
 
-Code:
+- [x] `shop.items.ensure_items(args, conn, shop, items)` ensures item catalog and per-shop stock rows idempotently.
+- [x] `shop.stock` provides count, row lock, check, and apply helpers.
+- [x] `shop.trade.buy()` / `sell()` lock and move Shop stock, validate the confirmed price, and call the game's coin-leg
+  callback on the same connection. The Shop API never commits or rolls back.
+- [x] Fixed prices come from `shop.__shop_item`; games may pass `price_resolver(conn, shop, item, direction)` for a
+  contextual quote while keeping Shop stock under lock.
+- [x] Refused prices, unavailable stock, player-stock refusals, and Bank failures leave Shop stock unchanged.
+- [x] Trade ledger rows carry `shopmoniker` and use the shared Shop transaction types.
 
-- [x] rewrite `py/src/bbsengine6/shop/lib.py` as a `@dataclass` `ShopRecord` (fields: moniker, bankaccount, modulepath, ownermoniker, status, dateupdated)
-- [x] follow `empyre/src/empyre/services/player.py` for the dataclass style
-- [x] `ensure_shop` and `insert` share one SQL path
+## Verification
 
-## 2. trade (trade.py)
-
-Tests first (seed their own `shop.__shop`, `shop.__shop_item`, `shop.__shop_storage` rows):
-
-- [ ] `buy` charges `shop.__shop_item.price` and moves the item from stock
-- [ ] `sell` pays `shop.__shop_item.buyprice` and adds the item to stock
-- [ ] `sell` is refused when the shop's account cannot pay (no partial write)
-- [ ] `buy` is refused when stock is zero
-- [ ] a trade writes one ledger row with `shopmoniker` set (shop trade types require it)
-- [ ] a trade leaves stock and balances consistent on failure (rollback)
-
-Code:
-
-- [ ] `py/src/bbsengine6/shop/trade.py` with `buy(conn, shop, item, playermoniker, count)` and `sell(...)`
-- [ ] use `stock.py` for the locked stock check and apply, and `trade_core` for the coin legs
-- [ ] prices read from `shop.__shop_item` only
-
-## Verify
-
-- [ ] bbsengine6 suite passes
-- [ ] commit each part separately with explicit paths
+- Tests: `py/tests/test_shop_record.py`, `test_shop_items_ensure.py`, `test_shop_stock.py`, `test_shop_trade.py`,
+  `test_shop_ledger.py`, `test_shop_ledger_entries.py`, and `test_shop_restock.py`.
+- Item-name completion and ambiguity confirmation belong to the game (for example, Empyre's Iron Works), not this generic
+  database/API package.

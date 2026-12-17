@@ -99,7 +99,7 @@ Packages and modules grouped by responsibility:
 | `bbsengine6.screen` | Shim to `bbsengine6.io.screen`. |
 | `bbsengine6.util` | Terminal, text, range parsing, input helpers, `logentry`, `encryptpassword`. |
 | `bbsengine6.menu` | Bordered terminal `Menu`/`Item` UI (legacy, kept). |
-| `bbsengine6.menu_next` | `MenuOption` (aliases, subcommands, parser, gates), `visible_options` / `menu_entries`, and `read_menu`. Each menu is a `Registry`. |
+| `bbsengine6.menu_next` | `MenuOption` (aliases, subcommands, parser, gates), `visible_options` / `menu_entries`, and `read_menu` in line, key, or Listbox mode. Each menu is a `Registry`. |
 | `bbsengine6.bottombar` | Per-package `registry_for(name)` fragment registry consumed by `io.getch`. |
 | `bbsengine6.common` | Logging setup, shared defaults. |
 | `bbsengine6.conf` | `LOGGER_NAME = "bbsengine6"`. |
@@ -339,8 +339,9 @@ The message domain has its own layered package — see
 
 - `bbsengine6.module` — module-registry / plugin loader.
 - `bbsengine6.menu_next` — `MenuOption` menus, each a `Registry`, read with
-  `read_menu`; used by game submodules (see `casino/SPEC.md` §3 for the consumer
-  pattern).
+  `read_menu` in line, key, or listbox mode; listbox mode composes the shared
+  `bbsengine6.listbox` widget. Used by game submodules (see `casino/SPEC.md` §3
+  for the consumer pattern).
 
 ### 3.7 Terminal I/O domain
 
