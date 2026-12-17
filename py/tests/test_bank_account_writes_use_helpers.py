@@ -34,7 +34,9 @@ def test_set_currency_goes_through_database_update_with_a_guard():
 
 
 @pytest.mark.unit
-def test_the_ledger_module_keeps_its_raw_writes():
-    """transaction.py is the ledger: its insert stays raw until it has its own ledger tests."""
+def test_the_ledger_module_uses_database_insert():
+    """Ledger rows use the shared insert helper on the same connection."""
     text = (Path(account_mod.__file__).parent / "transaction.py").read_text(encoding="utf-8")
-    assert "INSERT INTO bank.__transaction" in text
+    assert 'database.insert(' in text
+    assert '"bank.__transaction"' in text
+    assert "INSERT INTO bank.__transaction" not in text

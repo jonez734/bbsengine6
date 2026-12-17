@@ -1,7 +1,8 @@
 # bbsengine6 bank: ledger, units, and conversion
 
-> Status: canonical for the ledger and `exchange`. Per-account currency is built (`bank.__account.currency`,
-> `set_currency`). Multi-currency conversion (the last section) is a requirement, not built. Updated 2026-12-11.
+> Status: canonical for accounts, balance moves, ledger writes, transfer requests, and `exchange`. Per-account currency is
+> built (`bank.__account.currency`, `set_currency`). Multi-currency conversion (the last section) is a requirement, not
+> built. Bank persistence uses bbsengine6 database helpers and caller-owned transaction boundaries.
 
 This spec covers the bank ledger, what a balance means, the `exchange` operation, and what a
 multi-currency bank would need. Authorization of bank requests (who may call which operation) is
@@ -22,6 +23,39 @@ currencies in use are `credits` (the system pool, `zoid6_bank`, and `jam`, which
 account's currency; it refuses an unknown currency and leaves an account already in that currency alone.
 Whole numbers only. Every operation that changes `balance` writes a `__transaction` row, with the amount as a
 positive number and the direction in `transactiontype`.
+
+## Database helper and transaction contract
+
+- Account, transfer, and ledger reads use `database.query(...)` and
+  `database.execute(cur, query)`. Schema-qualified identifiers use `$schema.table`; named values use `:name`. Pass
+  `args=` for `$engine.*` queries when the engine schema is configured.
+- Row creation and ledger writes use `database.insert(..., conn=conn, commit=False)`. Idempotent account creation uses
+  `on_conflict="nothing"`; the caller rereads the account through the helper query on the same connection.
+- Simple field writes use `database.update(..., conn=conn, commit=False)`. `return_count=True` is available when a caller
+  must know how many rows a guarded update actually changed.
+- Balance arithmetic remains a single atomic `database.execute(cur, database.query(...))` statement with a guarded
+  `WHERE` and `RETURNING`. Do not replace it with a read-then-write value update: concurrent BankService calls must not
+  overwrite each other.
+- A passed `conn` is the caller's transaction: BankService does not commit it. Shop, Building, and install callers use
+  that to combine balance changes and their related stock/record writes atomically. When BankService opens its own
+  connection, it owns that transaction.
+- A Shop-originated ledger row carries `shopmoniker`; non-Shop bank activity leaves it null. The generic Bank module
+  does not depend on Empyre or any other game's Building schema.
+
+### Empyre Buildings and Shops
+
+Every Empyre Shop is a Building with an optional Shop capability. `empyre.__building.bankaccount` is the canonical account
+moniker; the shared `shop.__shop.bankaccount` value mirrors it for generic Shop compatibility. Empyre's Building API
+creates/ensures the account through the Bank account API and verifies the Shop mirror. `BankService` still owns all
+balance changes and ledger writes.
+
+- Sawmill is a Building without a Shop capability. Its seed is a one-time `building_seed` transfer from `zoid6_bank` to
+  its coins account. Its production transaction uses the Building account as the buyer and the Market Building account
+  as counterparty while `bbsengine6.shop.stock` moves Market inputs/outputs.
+- Market and Iron Works are Buildings with Shop capabilities. Their one-time floats come from `empyre_bank`; trades use
+  shared Shop price/stock rules and BankService on the same connection.
+- Rerunning install must neither recreate Building accounts nor repeat seed/float transfers. The ledger marker is the
+  idempotency guard; a low operating balance is not evidence that seeding should repeat.
 
 Conversion between currencies is not in the ledger. The credit-to-coin rate used to seed a building is a config key
 (`bank.credit_to_coin_rate` in empyre.json), applied by the game when it funds an account.

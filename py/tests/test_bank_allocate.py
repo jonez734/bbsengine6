@@ -4,6 +4,7 @@ It is not approval-gated (install is system-initiated), and it refuses everythin
 A refusal changes no balance and writes no transaction row.
 """
 
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,23 +27,26 @@ class FakeCursor:
         return False
 
     def execute(self, sql, params=None):
-        self.executed.append((str(sql), params))
-        text = str(sql)
+        text = sql.as_string(None) if hasattr(sql, "as_string") else str(sql)
+        text = text.replace('"', "")
+        self.executed.append((text, params))
         if "SELECT id, moniker, balance, currency FROM bank.__account" in text:
-            wanted = [m for m in params if isinstance(m, str)]
+            wanted = re.findall(r"'([^']*)'", text)
             self._last = [
                 {"id": v["id"], "moniker": k, "balance": v["balance"], "currency": v.get("currency", "credits")}
                 for k, v in self.accounts.items()
                 if k in wanted
             ]
-        elif "UPDATE bank.__account SET balance = balance - %s" in text:
-            amount, aid = params
+        elif "UPDATE bank.__account SET balance = balance -" in text:
+            match = re.search(r"balance = balance - (\d+) WHERE id = (\d+)", text)
+            amount, aid = int(match.group(1)), int(match.group(2))
             for v in self.accounts.values():
                 if v["id"] == aid:
                     v["balance"] -= amount
                     self._last = [{"balance": v["balance"]}]
-        elif "UPDATE bank.__account SET balance = balance + %s" in text:
-            amount, aid = params
+        elif "UPDATE bank.__account SET balance = balance +" in text:
+            match = re.search(r"balance = balance \+ (\d+) WHERE id = (\d+)", text)
+            amount, aid = int(match.group(1)), int(match.group(2))
             for v in self.accounts.values():
                 if v["id"] == aid:
                     v["balance"] += amount
@@ -101,10 +105,9 @@ def test_a_valid_allocation_moves_the_amount_between_the_two_accounts():
 def test_a_valid_allocation_writes_both_sides_as_allocate_rows():
     accounts = {"zoid6_bank": {"id": 1, "balance": 500}, "empyre_bank": {"id": 2, "balance": 0}}
     _, cursor = _run(accounts, from_bank="zoid6_bank", to_bank="empyre_bank", amount=100, reason="install")
-    inserts = [s for s, _ in cursor.executed if "INSERT INTO bank.__transaction" in s]
-    assert len(inserts) == 1
-    sql = inserts[0]
-    assert "allocate_out" in sql and "allocate_in" in sql
+    inserts = [params for sql, params in cursor.executed if "insert into bank.__transaction" in sql.lower()]
+    assert len(inserts) == 2
+    assert {row[2] for row in inserts} == {"allocate_out", "allocate_in"}
 
 
 def test_the_two_rows_are_locked_in_id_order():

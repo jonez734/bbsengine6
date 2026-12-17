@@ -16,6 +16,11 @@ from bbsengine6.bank.account import set_currency_guarded
 SRC = Path(account_mod.__file__).read_text(encoding="utf-8")
 
 
+def _sql_text(query):
+    text = query.as_string(None) if hasattr(query, "as_string") else str(query)
+    return text.replace('"', "")
+
+
 def _args():
     return MagicMock(debug=False, databasename="zoid6test")
 
@@ -45,9 +50,10 @@ def test_each_account_is_changed_only_where_it_differs():
     cur.rowcount = 1
     conn.cursor.return_value.__enter__.return_value = cur
     set_currency_guarded(_args(), conn, ["a_bank", "b_bank"], "coins")
-    sqls = [c.args[0] for c in cur.execute.call_args_list]
-    assert len(sqls) == 2
-    assert all("currency <> %s" in s for s in sqls)
+    sqls = [_sql_text(c.args[0]) for c in cur.execute.call_args_list]
+    updates = [s for s in sqls if s.lower().startswith("update bank.__account")]
+    assert len(updates) == 2
+    assert all("currency <> %s" in s for s in updates)
 
 
 @pytest.mark.unit

@@ -32,8 +32,10 @@ class _Cur:
         return False
 
     def execute(self, sql, params=None):
-        self.executed.append((" ".join(sql.split()), params))
-        self._last = self.answers.pop(0) if self.answers else None
+        text = sql.as_string(None) if hasattr(sql, "as_string") else str(sql)
+        text = " ".join(text.replace('"', "").split())
+        self.executed.append((text, params))
+        self._last = self.answers.pop(0) if self.answers and (text.lstrip().lower().startswith("select") or "returning" in text.lower()) else None
 
     def fetchone(self):
         return self._last

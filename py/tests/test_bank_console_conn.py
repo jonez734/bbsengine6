@@ -2,6 +2,7 @@
 """
 
 import inspect
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,31 +23,37 @@ class Cursor:
     def __exit__(self, *exc): return False
 
     def execute(self, sql, params=None):
-        text = " ".join(str(sql).split())
+        text = sql.as_string(None) if hasattr(sql, "as_string") else str(sql)
+        text = " ".join(text.replace('"', "").split())
         self.calls.append((text, params))
-        if "SELECT id, moniker, balance FROM bank.__account WHERE moniker = %s FOR UPDATE" in text:
-            self.answer = {"id": 9, "moniker": "app_bank", "balance": 0}
-        elif "SELECT id, moniker, balance, currency FROM bank.__account WHERE moniker = %s" in text:
-            self.answer = {"id": 4, "moniker": params[0], "balance": 100, "currency": "credits"}
-        elif "SELECT id, balance, maxtransfer, currency FROM bank.__account WHERE moniker = %s" in text:
-            self.answer = {"id": 4, "balance": 100, "maxtransfer": 1000, "currency": "credits"}
-        elif "SELECT id, currency FROM bank.__account WHERE moniker = %s" in text:
-            self.answer = {"id": 5, "currency": "credits"}
-        elif "SELECT * FROM bank.__transfer" in text:
-            self.answer = {"id": 2, "fromaccountid": 4, "toaccountid": 5, "amount": 10,
-                           "status": "pending", "requestedby": "alice", "respondedby": None, "respondedat": None}
+        if "SELECT id, moniker, balance FROM bank.__account" in text and "FOR UPDATE" in text:
+            name = re.search(r"moniker = '([^']*)'", text).group(1)
+            self.answer = {"id": 9, "moniker": name, "balance": 0}
+        elif "SELECT id, balance, maxtransfer, currency FROM bank.__account" in text:
+            name = re.search(r"moniker = '([^']*)'", text).group(1)
+            self.answer = {"id": 4, "balance": 100, "maxtransfer": 1000, "currency": "credits"} if name == "alice_bank" else None
+        elif "SELECT id, currency FROM bank.__account" in text:
+            name = re.search(r"moniker = '([^']*)'", text).group(1)
+            self.answer = {"id": 5, "currency": "credits"} if name == "bob_bank" else None
         elif "SELECT id, moniker, balance, currency FROM bank.__account WHERE id IN" in text:
             self.rows = [
                 {"id": 4, "moniker": "alice_bank", "balance": 100, "currency": "credits"},
                 {"id": 5, "moniker": "bob_bank", "balance": 0, "currency": "credits"},
             ]
-        elif "UPDATE bank.__account" in text:
-            self.answer = {"balance": 90 if params[1] == 4 else 10}
+        elif "SELECT id, moniker, balance, currency FROM bank.__account" in text:
+            name = re.search(r"moniker = '([^']*)'", text).group(1)
+            self.answer = {"id": 4, "moniker": name, "balance": 100, "currency": "credits"}
         elif "INSERT INTO bank.__transfer" in text:
             self.answer = {"id": 12}
+        elif "UPDATE bank.__account" in text:
+            match = re.search(r"balance = balance \+ (\d+) WHERE id = (\d+)", text)
+            self.answer = {"balance": int(match.group(1))} if match else None
         elif "SELECT t.* FROM bank.__transaction" in text:
             self.rows = [{"id": 1, "accountid": 4, "amount": 5, "transactiontype": "credit",
                           "description": "test", "relatedmoniker": "", "membermoniker": "sysop", "dateposted": None}]
+        elif "SELECT * FROM bank.__transfer" in text:
+            self.answer = {"id": 2, "fromaccountid": 4, "toaccountid": 5, "amount": 10,
+                           "status": "pending", "requestedby": "alice", "respondedby": None, "respondedat": None}
 
     def fetchone(self): return self.answer
     def fetchall(self): return self.rows
@@ -83,7 +90,7 @@ def test_issue_uses_a_passed_conn_and_leaves_commit_to_the_console():
     assert result["success"] is True
     assert calls[0]["conn"] is conn
     ledger = [params for sql, params in conn.cur.calls if "insert into bank.__transaction" in sql.lower()]
-    assert ledger and ledger[0][-1] == "jam"
+    assert ledger and ledger[0][4] == "jam"
     conn.commit.assert_not_called()
 
 

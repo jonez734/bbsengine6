@@ -31,8 +31,10 @@ class Recorder:
         return False
 
     def execute(self, sql, params=None):
-        self.calls.append((" ".join(str(sql).split()), params))
-        self._last = self.answers.pop(0) if self.answers else None
+        text = sql.as_string(None) if hasattr(sql, "as_string") else str(sql)
+        text = " ".join(text.replace('"', "").split())
+        self.calls.append((text, params))
+        self._last = self.answers.pop(0) if self.answers and (text.lstrip().lower().startswith("select") or "returning" in text.lower()) else None
 
     def fetchone(self):
         return self._last
@@ -58,7 +60,7 @@ def _args():
 @pytest.mark.unit
 def test_add_funds_writes_one_row_with_a_positive_amount_and_the_given_type():
     # add_funds: upsert (no answer), the balance update (returns the new balance), the id lookup, then the ledger insert.
-    cur = Recorder([None, {"balance": 150}, {"id": 7}])
+    cur = Recorder([{"balance": 150}, {"id": 7}])
     svc = bank_mod.BankService(_args())
     conn = _conn(cur)
     with _patched_conn(conn):
@@ -102,8 +104,7 @@ def test_a_transfer_approval_writes_a_debit_and_a_credit_on_the_two_accounts():
         svc.approve(1, "b")
     rows = cur.ledger_rows()
     assert len(rows) == 2, rows
-    # approve writes the type as a SQL literal, so it is read from the statement text, not the parameters.
-    assert "'debit'" in rows[0][0] and "'credit'" in rows[1][0], [r[0] for r in rows]
+    assert rows[0][1][2] == "debit" and rows[1][1][2] == "credit"
     assert rows[0][1][0] == 1 and rows[1][1][0] == 2, "the debit is on the sender, the credit on the receiver"
     assert rows[0][1][1] == 25 and rows[1][1][1] == 25, "both legs carry the transferred amount"
 
@@ -111,7 +112,7 @@ def test_a_transfer_approval_writes_a_debit_and_a_credit_on_the_two_accounts():
 @pytest.mark.unit
 def test_the_ledger_writes_are_inside_the_same_cursor_as_their_balance_change():
     """A ledger row is written in the same cursor as the balance it records, so the two commit together."""
-    cur = Recorder([None, {"balance": 150}, {"id": 7}])
+    cur = Recorder([{"balance": 150}, {"id": 7}])
     svc = bank_mod.BankService(_args())
     conn = _conn(cur)
     with _patched_conn(conn):

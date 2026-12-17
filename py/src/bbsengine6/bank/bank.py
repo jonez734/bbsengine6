@@ -84,31 +84,43 @@ class BankService:
         def _work(conn: Any) -> int:
             with database.cursor(conn) as cur:
                 # Ensure account exists; race-safe via ON CONFLICT DO NOTHING.
-                cur.execute(
-                    "INSERT INTO bank.__account (moniker, balance) VALUES (%s, 0) "
-                    "ON CONFLICT (moniker) DO NOTHING",
-                    (moniker,),
+                database.insert(
+                    self.args,
+                    "bank.__account",
+                    {"moniker": moniker, "balance": 0},
+                    primarykey="id",
+                    returnid=False,
+                    on_conflict="nothing",
+                    conflict="moniker",
+                    conn=conn,
+                    commit=False,
+                    raise_on_error=True,
                 )
                 # Atomic credit (no read-then-write TOCTOU).
-                cur.execute(
-                    "UPDATE bank.__account SET balance = balance + %s "
-                    "WHERE moniker = %s RETURNING balance",
-                    (amount, moniker),
-                )
+                database.execute(cur, database.query(
+                    "UPDATE bank.__account SET balance = balance + :amount "
+                    "WHERE moniker = :moniker RETURNING balance",
+                    amount=amount,
+                    moniker=moniker,
+                ))
                 row = cur.fetchone()
                 if row is None:
                     raise RuntimeError("account vanished after upsert")
                 new_balance = int(row["balance"])
-                cur.execute(
-                    "SELECT id FROM bank.__account WHERE moniker = %s",
-                    (moniker,),
-                )
+                database.execute(cur, database.query(
+                    "SELECT id FROM bank.__account WHERE moniker = :moniker",
+                    moniker=moniker,
+                ))
                 acc = cur.fetchone()
-                cur.execute(
-                    """INSERT INTO bank.__transaction
-                       (accountid, amount, transactiontype, description, membermoniker, shopmoniker)
-                       VALUES (%s, %s, %s, %s, %s, %s)""",
-                    (acc["id"], amount, transaction_type, description, member_moniker, shopmoniker),
+                database.insert(
+                    self.args,
+                    "bank.__transaction",
+                    {"accountid": acc["id"], "amount": amount, "transactiontype": transaction_type,
+                     "description": description, "membermoniker": member_moniker, "shopmoniker": shopmoniker},
+                    returnid=False,
+                    conn=conn,
+                    commit=False,
+                    raise_on_error=True,
                 )
                 return new_balance
 
@@ -155,20 +167,28 @@ class BankService:
         account = f"{app.strip()}_bank"
 
         def _work(cur: Any) -> Dict[str, Any]:
-            cur.execute("SELECT id, moniker, balance FROM bank.__account WHERE moniker = %s FOR UPDATE", (account,))
+            database.execute(cur, database.query(
+                "SELECT id, moniker, balance FROM bank.__account WHERE moniker = :moniker FOR UPDATE",
+                moniker=account,
+            ))
             row = cur.fetchone()
             if row is None:
                 return {"success": False, "message": f"no bank account named {account}"}
-            cur.execute(
-                "UPDATE bank.__account SET balance = balance + %s WHERE id = %s RETURNING balance",
-                (amount, row["id"]),
-            )
+            database.execute(cur, database.query(
+                "UPDATE bank.__account SET balance = balance + :amount WHERE id = :id RETURNING balance",
+                amount=amount,
+                id=row["id"],
+            ))
             new_balance = int(cur.fetchone()["balance"])
-            cur.execute(
-                """INSERT INTO bank.__transaction
-                   (accountid, amount, transactiontype, description, membermoniker)
-                   VALUES (%s, %s, 'issue', %s, %s)""",
-                (row["id"], amount, reason, member_moniker or account),
+            database.insert(
+                self.args,
+                "bank.__transaction",
+                {"accountid": row["id"], "amount": amount, "transactiontype": "issue",
+                 "description": reason, "membermoniker": member_moniker or account},
+                returnid=False,
+                conn=conn,
+                commit=False,
+                raise_on_error=True,
             )
             return {"success": True, "message": f"Issued {amount} to {account}", "new_balance": new_balance}
 
@@ -190,7 +210,10 @@ class BankService:
 
         with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
-                cur.execute("SELECT 1 FROM bank.__account WHERE moniker = %s", (name,))
+                database.execute(cur, database.query(
+                    "SELECT 1 FROM bank.__account WHERE moniker = :moniker",
+                    moniker=name,
+                ))
                 return cur.fetchone() is not None
 
     def install_app_account(self, app: str, amount: int, *, pool: str, **kwargs) -> Dict[str, Any]:
@@ -224,11 +247,12 @@ class BankService:
 
         with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
-                cur.execute(
+                database.execute(cur, database.query(
                     "select exists (select 1 from bank.__transaction t join bank.__account a on a.id = t.accountid "
-                    "where a.moniker = %s and t.transactiontype = 'allocate_in' and t.description like %s)",
-                    (account, f"allocate from %: {reason}"),
-                )
+                    "where a.moniker = :account and t.transactiontype = 'allocate_in' and t.description like :description)",
+                    account=account,
+                    description=f"allocate from %: {reason}",
+                ))
                 return bool(cur.fetchone()["exists"])
 
     def allocate(self, from_bank: str, to_bank: str, amount: int, reason: str, **kwargs) -> Dict[str, Any]:
@@ -251,11 +275,12 @@ class BankService:
             return {"success": False, "message": "a reason is required"}
 
         def _work(cur: Any) -> Dict[str, Any]:
-            cur.execute(
+            database.execute(cur, database.query(
                 "SELECT id, moniker, balance, currency FROM bank.__account "
-                "WHERE moniker IN (%s, %s) ORDER BY id FOR UPDATE",
-                (from_bank, to_bank),
-            )
+                "WHERE moniker IN (:from_bank, :to_bank) ORDER BY id FOR UPDATE",
+                from_bank=from_bank,
+                to_bank=to_bank,
+            ))
             rows = {r["moniker"]: r for r in cur.fetchall()}
             if from_bank not in rows:
                 return {"success": False, "message": f"no bank account named {from_bank}"}
@@ -270,25 +295,28 @@ class BankService:
             if int(src["balance"]) < amount:
                 return {"success": False, "message": "insufficient funds"}
 
-            cur.execute(
-                "UPDATE bank.__account SET balance = balance - %s WHERE id = %s RETURNING balance",
-                (amount, src["id"]),
-            )
+            database.execute(cur, database.query(
+                "UPDATE bank.__account SET balance = balance - :amount WHERE id = :id RETURNING balance",
+                amount=amount,
+                id=src["id"],
+            ))
             from_new = int(cur.fetchone()["balance"])
-            cur.execute(
-                "UPDATE bank.__account SET balance = balance + %s WHERE id = %s RETURNING balance",
-                (amount, dst["id"]),
-            )
+            database.execute(cur, database.query(
+                "UPDATE bank.__account SET balance = balance + :amount WHERE id = :id RETURNING balance",
+                amount=amount,
+                id=dst["id"],
+            ))
             to_new = int(cur.fetchone()["balance"])
-            cur.execute(
-                """INSERT INTO bank.__transaction
-                   (accountid, amount, transactiontype, description, membermoniker)
-                   VALUES (%s, %s, 'allocate_out', %s, %s), (%s, %s, 'allocate_in', %s, %s)""",
-                (
-                    src["id"], amount, f"allocate to {to_bank}: {reason}", from_bank,
-                    dst["id"], amount, f"allocate from {from_bank}: {reason}", to_bank,
-                ),
-            )
+            for entry in (
+                {"accountid": src["id"], "amount": amount, "transactiontype": "allocate_out",
+                 "description": f"allocate to {to_bank}: {reason}", "membermoniker": from_bank},
+                {"accountid": dst["id"], "amount": amount, "transactiontype": "allocate_in",
+                 "description": f"allocate from {from_bank}: {reason}", "membermoniker": to_bank},
+            ):
+                database.insert(
+                    self.args, "bank.__transaction", entry, returnid=False, conn=conn, commit=False,
+                    raise_on_error=True,
+                )
             return {"success": True, "message": f"Allocated {amount} from {from_bank} to {to_bank}",
                     "from_new_balance": from_new, "to_new_balance": to_new}
 
@@ -358,11 +386,12 @@ class BankService:
             with database.cursor(conn) as cur:
                 # Lock both existing accounts in ascending id order so opposing exchanges cannot deadlock. The screen
                 # selects existing accounts; exchange must not invent one or silently apply a default currency.
-                cur.execute(
+                database.execute(cur, database.query(
                     "SELECT id, moniker, balance, currency FROM bank.__account "
-                    "WHERE moniker IN (%s, %s) ORDER BY id FOR UPDATE",
-                    (out_side, in_side),
-                )
+                    "WHERE moniker IN (:out_side, :in_side) ORDER BY id FOR UPDATE",
+                    out_side=out_side,
+                    in_side=in_side,
+                ))
                 rows = {r["moniker"]: r for r in cur.fetchall()}
                 if out_side not in rows or in_side not in rows:
                     return {"success": False, "message": "exchange account not found"}
@@ -373,25 +402,28 @@ class BankService:
                 if out_row["balance"] < amount:
                     return {"success": False, "message": "Insufficient funds"}
 
-                cur.execute(
-                    "UPDATE bank.__account SET balance = balance - %s WHERE id = %s RETURNING balance",
-                    (amount, out_row["id"]),
-                )
+                database.execute(cur, database.query(
+                    "UPDATE bank.__account SET balance = balance - :amount WHERE id = :id RETURNING balance",
+                    amount=amount,
+                    id=out_row["id"],
+                ))
                 out_new = int(cur.fetchone()["balance"])
-                cur.execute(
-                    "UPDATE bank.__account SET balance = balance + %s WHERE id = %s RETURNING balance",
-                    (received, in_row["id"]),
-                )
+                database.execute(cur, database.query(
+                    "UPDATE bank.__account SET balance = balance + :amount WHERE id = :id RETURNING balance",
+                    amount=received,
+                    id=in_row["id"],
+                ))
                 in_new = int(cur.fetchone()["balance"])
-                cur.execute(
-                    """INSERT INTO bank.__transaction
-                       (accountid, amount, transactiontype, description, membermoniker)
-                       VALUES (%s, %s, 'exchange_out', %s, %s), (%s, %s, 'exchange_in', %s, %s)""",
-                    (
-                        out_row["id"], amount, f"exchange to {to}", moniker,
-                        in_row["id"], received, f"exchange from {moniker}", moniker,
-                    ),
-                )
+                for entry in (
+                    {"accountid": out_row["id"], "amount": amount, "transactiontype": "exchange_out",
+                     "description": f"exchange to {to}", "membermoniker": moniker},
+                    {"accountid": in_row["id"], "amount": received, "transactiontype": "exchange_in",
+                     "description": f"exchange from {moniker}", "membermoniker": moniker},
+                ):
+                    database.insert(
+                        self.args, "bank.__transaction", entry, returnid=False, conn=conn, commit=False,
+                        raise_on_error=True,
+                    )
                 return {"success": True, "out_new": out_new, "in_new": in_new}
 
         with database.connect(self.args, **kwargs) as conn:
@@ -446,31 +478,34 @@ class BankService:
         def _work(conn: Any) -> tuple[bool, int | None, str | None]:
             with database.cursor(conn) as cur:
                 # Atomic debit guarded by sufficient balance.
-                cur.execute(
-                    "UPDATE bank.__account "
-                    "SET balance = balance - %s "
-                    "WHERE moniker = %s AND balance >= %s "
-                    "RETURNING id, balance",
-                    (amount, moniker, amount),
-                )
+                database.execute(cur, database.query(
+                    "UPDATE bank.__account SET balance = balance - :amount "
+                    "WHERE moniker = :moniker AND balance >= :amount RETURNING id, balance",
+                    amount=amount,
+                    moniker=moniker,
+                ))
                 row = cur.fetchone()
                 if row is None:
                     # Either no account, or balance < amount.
-                    cur.execute(
-                        "SELECT balance FROM bank.__account WHERE moniker = %s",
-                        (moniker,),
-                    )
+                    database.execute(cur, database.query(
+                        "SELECT balance FROM bank.__account WHERE moniker = :moniker",
+                        moniker=moniker,
+                    ))
                     acc = cur.fetchone()
                     if acc is None:
                         return (False, None, "Account not found")
                     return (False, int(acc["balance"]), "Insufficient funds")
                 account_id = row["id"]
                 new_balance = int(row["balance"])
-                cur.execute(
-                    """INSERT INTO bank.__transaction
-                       (accountid, amount, transactiontype, description, membermoniker, shopmoniker)
-                       VALUES (%s, %s, %s, %s, %s, %s)""",
-                    (account_id, amount, transaction_type, description, member_moniker, shopmoniker),
+                database.insert(
+                    self.args,
+                    "bank.__transaction",
+                    {"accountid": account_id, "amount": amount, "transactiontype": transaction_type,
+                     "description": description, "membermoniker": member_moniker, "shopmoniker": shopmoniker},
+                    returnid=False,
+                    conn=conn,
+                    commit=False,
+                    raise_on_error=True,
                 )
                 return (True, new_balance, None)
 
@@ -607,7 +642,5 @@ class BankService:
 
         with database.connect(self.args) as conn:
             with database.cursor(conn) as cur:
-                cur.execute(
-                    "SELECT moniker, balance FROM bank.__account ORDER BY moniker"
-                )
+                database.execute(cur, database.query("SELECT moniker, balance FROM bank.__account ORDER BY moniker"))
                 return [{"moniker": row["moniker"], "balance": int(row["balance"])} for row in cur]

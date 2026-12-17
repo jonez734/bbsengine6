@@ -292,7 +292,7 @@ class BankServiceHandler(BaseService):
         accounts = []
         with database.connect(self.args) as conn:
             with database.cursor(conn) as cur:
-                cur.execute("SELECT * FROM bank.__account ORDER BY moniker")
+                database.execute(cur, database.query("SELECT * FROM bank.__account ORDER BY moniker"))
                 for row in cur:
                     accounts.append({
                         "id": row["id"],

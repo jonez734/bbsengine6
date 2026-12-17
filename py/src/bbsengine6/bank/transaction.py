@@ -17,40 +17,54 @@ class Transaction:
         description: str = "",
         related_moniker: str = "",
         member_moniker: str = "",
+        **kwargs,
     ) -> Optional[Dict[str, Any]]:
         """Add a transaction record."""
-        with database.connect(self.args) as conn:
+        with database.connect(self.args, **kwargs) as conn:
             with database.cursor(conn) as cur:
-                cur.execute(
-                    "SELECT id FROM bank.__account WHERE moniker = %s",
-                    (account_moniker,)
-                )
+                database.execute(cur, database.query(
+                    "SELECT id FROM bank.__account WHERE moniker = :moniker",
+                    moniker=account_moniker,
+                ))
                 row = cur.fetchone()
                 if not row:
                     return None
                 account_id = row["id"]
 
-                cur.execute(
-                    """INSERT INTO bank.__transaction
-                       (accountid, amount, transactiontype, description, relatedmoniker, membermoniker)
-                       VALUES (%s, %s, %s, %s, %s, %s)
-                       RETURNING *""",
-                    (account_id, amount, transaction_type, description, related_moniker, member_moniker)
-                )
+            transaction_id = database.insert(
+                self.args,
+                "bank.__transaction",
+                {
+                    "accountid": account_id,
+                    "amount": amount,
+                    "transactiontype": transaction_type,
+                    "description": description,
+                    "relatedmoniker": related_moniker,
+                    "membermoniker": member_moniker,
+                },
+                returnid=True,
+                conn=conn,
+                commit=False,
+                raise_on_error=True,
+            )
+            with database.cursor(conn) as cur:
+                database.execute(cur, database.query(
+                    "SELECT * FROM bank.__transaction WHERE id = :id",
+                    id=transaction_id,
+                ))
                 row = cur.fetchone()
                 return self._row_to_dict(row)
 
     def get_history(self, moniker: str, limit: int = 50, **kwargs) -> List[Dict[str, Any]]:
         """Get transaction history for an account."""
         with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
-            cur.execute(
-                """SELECT t.* FROM bank.__transaction t
-                       JOIN bank.__account a ON a.id = t.accountid
-                       WHERE a.moniker = %s
-                       ORDER BY t.dateposted DESC
-                       LIMIT %s""",
-                (moniker, limit)
-            )
+            database.execute(cur, database.query(
+                "SELECT t.* FROM bank.__transaction t "
+                "JOIN bank.__account a ON a.id = t.accountid "
+                "WHERE a.moniker = :moniker ORDER BY t.dateposted DESC LIMIT :limit",
+                moniker=moniker,
+                limit=int(limit),
+            ))
             return [self._row_to_dict(row) for row in cur]
 
     def _row_to_dict(self, row: Dict[str, Any]) -> Dict[str, Any]:

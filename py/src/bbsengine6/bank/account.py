@@ -19,8 +19,8 @@ class Account:
         CONN_POOL_PATTERN: a ``conn`` in kwargs is the only session used; nothing is committed here, so the caller's
         transaction keeps the row. Without one, a session comes from database.connect(args, **kwargs).
         """
-        with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
-            return self._get_or_insert(cur, moniker, initial_balance, currency=None)
+        with database.connect(self.args, **kwargs) as conn:
+            return self._get_or_insert(conn, moniker, initial_balance, currency=None)
 
     def ensure(self, moniker: str, *, currency: str, balance: int = 0, **kwargs) -> Dict[str, Any]:
         """Create the account with an explicit currency if it is missing; an existing account is returned unchanged.
@@ -34,30 +34,40 @@ class Account:
             raise ValueError(f"unknown currency {currency!r}; expected one of {self.CURRENCIES}")
         if not isinstance(balance, int) or balance < 0:
             raise ValueError(f"account {moniker!r} opening balance must be a whole number of zero or more")
-        with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
-            return self._get_or_insert(cur, moniker, balance, currency=currency)
+        with database.connect(self.args, **kwargs) as conn:
+            return self._get_or_insert(conn, moniker, balance, currency=currency)
 
-    def _get_or_insert(self, cur, moniker: str, balance: int, currency) -> Dict[str, Any]:
-        cur.execute("SELECT * FROM bank.__account WHERE moniker = %s", (moniker,))
-        row = cur.fetchone()
+    def _get_or_insert(self, conn, moniker: str, balance: int, currency) -> Dict[str, Any]:
+        row = self.get(moniker, conn=conn)
         if row:
-            return self._row_to_dict(row)
-        if currency is None:
-            cur.execute(
-                "INSERT INTO bank.__account (moniker, balance) VALUES (%s, %s) RETURNING *",
-                (moniker, balance),
-            )
-        else:
-            cur.execute(
-                "INSERT INTO bank.__account (moniker, balance, currency) VALUES (%s, %s, %s) RETURNING *",
-                (moniker, balance, currency),
-            )
-        return self._row_to_dict(cur.fetchone())
+            return row
+        values = {"moniker": moniker, "balance": balance}
+        if currency is not None:
+            values["currency"] = currency
+        database.insert(
+            self.args,
+            "bank.__account",
+            values,
+            primarykey="id",
+            returnid=False,
+            on_conflict="nothing",
+            conflict="moniker",
+            conn=conn,
+            commit=False,
+            raise_on_error=True,
+        )
+        created = self.get(moniker, conn=conn)
+        if created is None:
+            raise RuntimeError(f"account {moniker} could not be created")
+        return created
 
     def get(self, moniker: str, **kwargs) -> Optional[Dict[str, Any]]:
         """Get account by moniker. CONN_POOL_PATTERN: a conn in kwargs is the only session read on."""
         with database.connect(self.args, **kwargs) as conn, database.cursor(conn) as cur:
-            cur.execute("SELECT * FROM bank.__account WHERE moniker = %s", (moniker,))
+            database.execute(cur, database.query(
+                "SELECT * FROM bank.__account WHERE moniker = :moniker",
+                moniker=moniker,
+            ))
             row = cur.fetchone()
             if row:
                 return self._row_to_dict(row)
@@ -66,7 +76,10 @@ class Account:
     def get_by_id(self, account_id: int) -> Optional[Dict[str, Any]]:
         """Get account by ID."""
         with database.connect(self.args) as conn, database.cursor(conn) as cur:
-            cur.execute("SELECT * FROM bank.__account WHERE id = %s", (account_id,))
+            database.execute(cur, database.query(
+                "SELECT * FROM bank.__account WHERE id = :account_id",
+                account_id=account_id,
+            ))
             row = cur.fetchone()
             if row:
                 return self._row_to_dict(row)
@@ -114,22 +127,23 @@ class Account:
         if not updates:
             return self.get(moniker, **connection_kwargs)
 
-        set_clauses = []
-        values = []
-        for k, v in updates.items():
-            set_clauses.append(f"{k} = %s")
-            values.append(v)
-
-        values.append(moniker)
-
+        commit = connection_kwargs.pop("auto_commit", True)
         with database.connect(self.args, **connection_kwargs) as conn:
-            with database.cursor(conn) as cur:
-                sql = f"UPDATE bank.__account SET {', '.join(set_clauses)} WHERE moniker = %s RETURNING *"
-                cur.execute(sql, values)
-                row = cur.fetchone()
-                if row:
-                    return self._row_to_dict(row)
+            current = self.get(moniker, conn=conn)
+            if current is None:
                 return None
+            if database.update(
+                self.args,
+                "bank.__account",
+                None,
+                updates,
+                where={"moniker": moniker},
+                conn=conn,
+                commit=commit,
+                raise_on_error=True,
+            ) is not True:
+                return None
+            return self.get(moniker, conn=conn)
 
     def _row_to_dict(self, row: Dict[str, Any]) -> Dict[str, Any]:
         return {
@@ -166,12 +180,23 @@ def set_currency_guarded(args: Any, conn: Any, accounts, currency: str) -> Dict[
         raise ValueError(f"unknown currency {currency!r}; expected one of {Account.CURRENCIES}")
     names = list(accounts)
     changed = 0
-    if names:
-        with conn.cursor() as cur:
-            for name in names:
-                cur.execute(
-                    "UPDATE bank.__account SET currency = %s WHERE moniker = %s AND currency <> %s",
-                    (currency, name, currency),
-                )
-                changed += cur.rowcount
+    account = Account(args)
+    for name in names:
+        current = account.get(name, conn=conn)
+        if current is None or current["currency"] == currency:
+            continue
+        rows = database.update(
+            args,
+            "bank.__account",
+            None,
+            {"currency": currency},
+            where={"moniker": name},
+            where_not={"currency": currency},
+            conn=conn,
+            commit=False,
+            return_count=True,
+            raise_on_error=True,
+        )
+        if isinstance(rows, int):
+            changed += rows
     return {"success": True, "currency": currency, "accounts": len(names), "changed": changed}

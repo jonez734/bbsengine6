@@ -26,8 +26,9 @@ class _Cur:
         return False
 
     def execute(self, sql, params=None):
-        self.executed.append((" ".join(sql.split()), params))
-        self._last = self.rows.pop(0) if self.rows else None
+        text = sql.as_string(None) if hasattr(sql, "as_string") else str(sql)
+        self.executed.append((" ".join(text.replace('"', "").split()), params))
+        self._last = self.rows.pop(0) if text.lstrip().lower().startswith("select") and self.rows else None
 
     def fetchone(self):
         return self._last
