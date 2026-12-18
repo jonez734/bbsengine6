@@ -1,25 +1,28 @@
 # ed/__init__.py
 # Terminal-based visual editor package
 
+from __future__ import annotations
+
 from typing import Callable
 
 from .common import (
-    Justify,
     BufferLine,
     EditorBuffer,
+    EditorSession,
     EditorState,
+    Justify,
     create_editor_state,
-    load_file,
-    save_file,
+    exit_prompt,
     get_content,
+    handle_key,
     init_screen,
+    load_file,
+    register_bottombar,
+    save_file,
+    set_editor_state,
     show_help,
     show_notifications,
-    exit_prompt,
-    register_bottombar,
     unregister_bottombar,
-    handle_key,
-    set_editor_state,
     unregister_common_handlers,
 )
 
@@ -70,27 +73,28 @@ def main(args, **kw) -> bool:
 
 
 __all__ = [
-    "Justify",
     "BufferLine",
     "EditorBuffer",
+    "EditorSession",
     "EditorState",
-    "create_editor_state",
-    "load_file",
-    "save_file",
-    "get_content",
-    "init_screen",
-    "show_help",
-    "show_notifications",
-    "exit_prompt",
-    "register_bottombar",
-    "unregister_bottombar",
-    "handle_key",
-    "set_editor_state",
-    "unregister_common_handlers",
-    "run",
-    "init",
+    "Justify",
     "access",
     "buildargs",
+    "create_editor_state",
+    "exit_prompt",
+    "get_content",
+    "handle_key",
     "help",
+    "init",
+    "init_screen",
+    "load_file",
     "main",
+    "register_bottombar",
+    "run",
+    "save_file",
+    "set_editor_state",
+    "show_help",
+    "show_notifications",
+    "unregister_bottombar",
+    "unregister_common_handlers",
 ]

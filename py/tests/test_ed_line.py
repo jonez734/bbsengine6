@@ -284,7 +284,7 @@ class TestNewCommand:
 
     def test_new_clears_buffer(self):
         """Test .n clears the buffer."""
-        mock_input = MockInput(["KEY_ENTER", "KEY_ENTER", ".", "n", ".", "x"])
+        mock_input = MockInput(["KEY_ENTER", "KEY_ENTER", ".", "n", "d", ".", "x"])
         result = run(
             MockArgs(),
             moniker="test",

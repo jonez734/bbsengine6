@@ -1,10 +1,14 @@
 # visual/render.py
 # Visual editor rendering
 
-from bbsengine6 import io
-from bbsengine6 import bottombar
+from __future__ import annotations
 
-from ..common import EditorState, Justify
+import unicodedata
+
+from bbsengine6 import bottombar, io
+
+from ..common import EditorSession, EditorState, Justify
+from ..common.ui import status_left
 
 
 def render_line(line_num: int, group_id: int | None, soft_wrap: bool, text: str) -> str:
@@ -21,44 +25,205 @@ def render_line(line_num: int, group_id: int | None, soft_wrap: bool, text: str)
 
 def apply_justify(text: str, justify: Justify, width: int) -> str:
     text = text.replace("{f6}", "")
+    padding = max(0, width - _display_width(text))
 
     if justify == Justify.CENTER:
-        return text.center(width)
+        left_padding = padding // 2
+        return (" " * left_padding) + text + (" " * (padding - left_padding))
     elif justify == Justify.RIGHT:
-        return text.rjust(width)
+        return (" " * padding) + text
     else:
-        return text.ljust(width)
+        return text + (" " * padding)
 
 
 def render(state: EditorState, **kwargs) -> None:
-    io.echo("{clear}", end="", flush=True)
-
-    display_width = state.width
-
-    start_line = state.scroll_offset
-    end_line = min(start_line + state.height - 1, len(state.buffer.lines))
-
-    for i in range(start_line, end_line):
-        line = state.buffer.lines[i]
-        display_line = render_line(
-            i,
-            line.group_id,
-            line.soft_wrap,
-            line.text,
-        )
-        display_line = apply_justify(display_line, line.justify, display_width)
-        io.echo(display_line)
-
-    for _ in range(state.height - (end_line - start_line)):
-        io.echo(" " * display_width)
-
-    cursor_y = state.cursor_y - state.scroll_offset + 1
-    cursor_x = state.cursor_x + 2
-
-    io.echo(
-        f"{{curpos:{cursor_y},{cursor_x}}}",
-        end="",
-        flush=True,
+    """Render a single editor state (compatibility API)."""
+    render_session(
+        EditorSession(windows=[state], args=kwargs.get("args"), test_mode=state.test_mode),
+        **kwargs,
     )
 
-    bottombar.setbottombar(kwargs.get("args"), "editor", state=state)
+
+def _char_width(char: str, column: int, tab_size: int = 8) -> int:
+    if char == "\t":
+        return tab_size - (column % tab_size)
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def _display_width(text: str, start_column: int = 0) -> int:
+    column = start_column
+    for char in text:
+        column += _char_width(char, column)
+    return column - start_column
+
+
+def _expand_tabs(text: str, start_column: int = 0) -> str:
+    output: list[str] = []
+    column = start_column
+    for char in text:
+        if char == "\t":
+            count = _char_width(char, column)
+            output.append(" " * count)
+            column += count
+        else:
+            output.append(char)
+            column += _char_width(char, column)
+    return "".join(output)
+
+
+def _slice_cells(text: str, offset: int, width: int) -> str:
+    """Return a terminal-cell slice without splitting a wide character."""
+    result: list[str] = []
+    column = 0
+    used = 0
+    for char in text:
+        char_width = _char_width(char, column)
+        next_column = column + char_width
+        if next_column <= offset:
+            column = next_column
+            continue
+        if column < offset:
+            # The left half of a wide glyph is scrolled away; leave a blank
+            # cell so following text stays aligned.
+            result.append(" ")
+            used += 1
+        elif used + char_width <= width:
+            result.append(char)
+            used += char_width
+        else:
+            break
+        column = next_column
+    result.append(" " * max(0, width - used))
+    return "".join(result)
+
+
+def _line_prefix(line_num: int, group_id: int | None, soft_wrap: bool) -> str:
+    if group_id is None:
+        return f"{line_num + 1}: "
+    if soft_wrap:
+        continuation = chr(ord("a") + max(0, line_num - group_id))
+        return f"{group_id}{continuation}: "
+    return f"{group_id}: "
+
+
+def _ensure_visible(state: EditorState, pane_height: int, width: int) -> tuple[int, int]:
+    if state.buffer.lines:
+        state.cursor_y = max(0, min(state.cursor_y, len(state.buffer.lines) - 1))
+        line = state.buffer.lines[state.cursor_y].text
+        line = line.removesuffix("{f6}")
+        state.cursor_x = max(0, min(state.cursor_x, len(line)))
+    else:
+        state.cursor_x = state.cursor_y = 0
+
+    pane_height = max(1, pane_height)
+    if state.cursor_y < state.scroll_offset:
+        state.scroll_offset = state.cursor_y
+    elif state.cursor_y >= state.scroll_offset + pane_height:
+        state.scroll_offset = state.cursor_y - pane_height + 1
+    max_scroll = max(0, len(state.buffer.lines) - pane_height)
+    state.scroll_offset = max(0, min(state.scroll_offset, max_scroll))
+
+    prefix_width = max(3, len(str(max(1, len(state.buffer.lines)))) + 2)
+    content_width = max(1, width - prefix_width)
+    line = state.buffer.lines[state.cursor_y].text if state.buffer.lines else ""
+    line = line.removesuffix("{f6}")
+    expanded_line = _expand_tabs(line)
+    expanded_before = _expand_tabs(line[: state.cursor_x])
+    cursor_cell = _display_width(expanded_before)
+    if _display_width(expanded_line) <= content_width:
+        state.scroll_x = 0
+    elif cursor_cell < state.scroll_x:
+        state.scroll_x = cursor_cell
+    elif cursor_cell >= state.scroll_x + content_width:
+        state.scroll_x = cursor_cell - content_width + 1
+    state.scroll_x = max(0, state.scroll_x)
+    return prefix_width, cursor_cell
+
+
+def render_session(session: EditorSession, **kwargs) -> None:
+    """Render one or more stacked panes and the active-pane status bar."""
+    io.echo("{clear}", end="", flush=True)
+    if not session.windows:
+        return
+
+    active = session.active
+    width = max(1, session.screen_width or active.width)
+    total_height = max(1, session.screen_height or active.height)
+    pane_count = len(session.windows)
+    visible_windows = list(enumerate(session.windows))
+    if total_height <= 1:
+        visible_windows = []
+    elif total_height < 2 * pane_count:
+        # Preserve the active pane and the status row rather than letting
+        # dividers/panes overwrite the bottom bar on a very short terminal.
+        visible_windows = [(session.active_index, active)]
+    rendered_count = len(visible_windows)
+    available_rows = max(0, total_height - 1 - max(0, rendered_count - 1))
+    if rendered_count and available_rows < rendered_count:
+        visible_windows = [(session.active_index, active)]
+        rendered_count = 1
+        available_rows = max(0, total_height - 1)
+    base_height, extra = divmod(available_rows, rendered_count) if rendered_count else (0, 0)
+    screen_row = 1
+    active_cursor = (1, 1)
+
+    for pane_index, (window_index, state) in enumerate(visible_windows):
+        pane_height = max(1, base_height + (1 if pane_index < extra else 0))
+        state.width = width
+        state.height = pane_height
+        prefix_width, cursor_cell = _ensure_visible(state, pane_height, width)
+        content_width = max(1, width - prefix_width)
+        for row_offset in range(pane_height):
+            line_index = state.scroll_offset + row_offset
+            if line_index < len(state.buffer.lines):
+                line = state.buffer.lines[line_index]
+                text = line.text.removesuffix("{f6}")
+                prefix = _line_prefix(line_index, line.group_id, line.soft_wrap)
+                shown_prefix = _slice_cells(prefix, 0, prefix_width)
+                expanded_text = _expand_tabs(text)
+                if (
+                    line.justify != Justify.LEFT
+                    and state.scroll_x == 0
+                    and _display_width(expanded_text) <= content_width
+                ):
+                    shown_text = apply_justify(expanded_text, line.justify, content_width)
+                else:
+                    shown_text = _slice_cells(expanded_text, state.scroll_x, content_width)
+                display_line = shown_prefix + shown_text
+                io.echo(_slice_cells(display_line, 0, width))
+            else:
+                io.echo(" " * width)
+
+        if window_index == session.active_index:
+            line = state.buffer.lines[state.cursor_y].text if state.buffer.lines else ""
+            line = line.removesuffix("{f6}")
+            prefix = _line_prefix(
+                state.cursor_y,
+                state.buffer.lines[state.cursor_y].group_id if state.buffer.lines else None,
+                state.buffer.lines[state.cursor_y].soft_wrap if state.buffer.lines else False,
+            )
+            cursor_col = len(prefix) + cursor_cell - state.scroll_x + 1
+            active_cursor = (screen_row + state.cursor_y - state.scroll_offset, cursor_col)
+
+        screen_row += pane_height
+        if pane_index < rendered_count - 1:
+            io.echo(("-" * width)[:width])
+            screen_row += 1
+
+    cursor_y, cursor_x = active_cursor
+    if total_height > 1:
+        cursor_y = max(1, min(total_height - 1, cursor_y))
+        cursor_x = max(1, min(width, cursor_x))
+        io.echo(f"{{curpos:{cursor_y},{cursor_x}}}", end="", flush=True)
+
+    left = status_left(active, width=max(1, width - 12))
+    if pane_count > 1:
+        pane_label = f"[{session.active_index + 1}/{pane_count}] "
+        left = pane_label + status_left(
+            active, width=max(1, width - 12 - len(pane_label))
+        )
+    bottombar.setbottombar(
+        kwargs.get("args", session.args), left, state=active, session=session
+    )

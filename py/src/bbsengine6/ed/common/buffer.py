@@ -1,7 +1,9 @@
 # buffer.py
 # Buffer manipulation functions for the editor
 
-from .state import EditorState, BufferLine
+from __future__ import annotations
+
+from .state import BufferLine, EditorState
 
 
 def get_line(state: EditorState, **kwargs) -> BufferLine | None:
@@ -31,12 +33,22 @@ def insert_char(state: EditorState, char: str, **kwargs) -> EditorState:
     if line.read_only:
         return state
 
-    text = line.text
+    has_hard_return = line.text.endswith("{f6}")
+    text = _without_hard_return(line.text)
+    state.cursor_x = max(0, min(state.cursor_x, len(text)))
     before = text[: state.cursor_x]
-    after = text[state.cursor_x :]
-    line.text = before + char + after
+    original = line.text
+    if state.overwrite_mode and state.cursor_x < len(text):
+        after = text[state.cursor_x + 1 :]
+        line.text = before + char + after
+    else:
+        after = text[state.cursor_x :]
+        line.text = before + char + after
+    if has_hard_return:
+        line.text += "{f6}"
     state.cursor_x += 1
-    state.modified = True
+    if line.text != original:
+        state.modified = True
 
     if line.soft_wrap:
         state = recalculate_wrap(state, state.cursor_y)
@@ -55,15 +67,23 @@ def delete_char(state: EditorState, **kwargs) -> EditorState:
     if line.read_only:
         return state
 
-    text = line.text
+    has_hard_return = line.text.endswith("{f6}")
+    text = _without_hard_return(line.text)
     if state.cursor_x < len(text):
         before = text[: state.cursor_x]
         after = text[state.cursor_x + 1 :]
-        line.text = before + after
+        line.text = before + after + ("{f6}" if has_hard_return else "")
         state.modified = True
 
         if line.soft_wrap:
             state = recalculate_wrap(state, state.cursor_y)
+    elif state.cursor_y + 1 < len(state.buffer.lines):
+        next_line = state.buffer.lines[state.cursor_y + 1]
+        if next_line.read_only:
+            return state
+        line.text = _without_hard_return(line.text) + next_line.text
+        state.buffer.lines.pop(state.cursor_y + 1)
+        state.modified = True
 
     return state
 
@@ -81,10 +101,12 @@ def backspace(state: EditorState, **kwargs) -> EditorState:
             state = unwrap_line(state)
         return state
 
-    text = line.text
+    has_hard_return = line.text.endswith("{f6}")
+    text = _without_hard_return(line.text)
+    state.cursor_x = min(state.cursor_x, len(text))
     before = text[: state.cursor_x - 1]
     after = text[state.cursor_x :]
-    line.text = before + after
+    line.text = before + after + ("{f6}" if has_hard_return else "")
     state.cursor_x -= 1
     state.modified = True
 
@@ -155,7 +177,7 @@ def unwrap_line(state: EditorState, **kwargs) -> EditorState:
     if current_line.read_only or prev_line.read_only:
         return state
 
-    prev_line.text += current_line.text
+    prev_line.text = _without_hard_return(prev_line.text) + current_line.text
     state.buffer.lines.pop(state.cursor_y)
 
     state.cursor_y -= 1
@@ -175,7 +197,7 @@ def split_line(state: EditorState, **kwargs) -> EditorState:
     if line.read_only:
         return state
 
-    text = line.text
+    text = _without_hard_return(line.text)
     before = text[: state.cursor_x] + "{f6}"
     after = text[state.cursor_x :]
 
@@ -225,3 +247,7 @@ def recalculate_wrap(state: EditorState, line_index: int, **kwargs) -> EditorSta
         end_idx += 1
 
     return state
+
+
+def _without_hard_return(text: str) -> str:
+    return text.removesuffix("{f6}")

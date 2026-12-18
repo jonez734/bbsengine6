@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from bbsengine6.ed.common import commands
+from bbsengine6.ed.common.buffer import delete_char
+from bbsengine6.ed.common.fileops import (
+    FileTooLargeError,
+    load_file,
+    mark_clean,
+    save_file,
+)
+from bbsengine6.ed.common.keys import handle_key
+from bbsengine6.ed.common.state import (
+    BufferLine,
+    EditorBuffer,
+    EditorSession,
+    create_editor_state,
+)
+from bbsengine6.ed.common.ui import status_left
+from bbsengine6.ed.visual import render
+
+
+class Inputs:
+    def __init__(self, *values: str | None):
+        self.values = list(values)
+
+    def __call__(self) -> str | None:
+        return self.values.pop(0) if self.values else None
+
+
+def make_session(lines: list[str], *responses: str | None) -> EditorSession:
+    state = create_editor_state(width=80, height=24, test_mode=True)
+    state.buffer.lines = [BufferLine(text=line, soft_wrap=False) for line in lines]
+    return EditorSession(
+        windows=[state],
+        input_func=Inputs(*responses),
+        test_mode=True,
+        screen_width=80,
+        screen_height=24,
+    )
+
+
+def send(session: EditorSession, key: str) -> None:
+    handle_key(key, session.active, session)
+
+
+def test_generic_sequence_registry_and_prefix_timeout() -> None:
+    state = create_editor_state(test_mode=True)
+    seen: list[tuple[str, ...]] = []
+    callback = lambda current, _session: seen.append(current.pending_keys)
+    commands.register_command(("KEY_CTRL_K", "q"), callback)
+    try:
+        assert commands.dispatch_key(state, None, "\x0b")
+        assert state.pending_keys == ("KEY_CTRL_K",)
+        assert commands.dispatch_key(state, None, "Q")
+        assert seen == [()]
+        assert state.pending_keys == ()
+        commands.register_command(("KEY_ALT", "q"), callback)
+        assert commands.dispatch_key(state, None, "KEY_ALT")
+        assert state.pending_keys == ("KEY_ALT",)
+        assert commands.dispatch_key(state, None, "q")
+        assert seen == [(), ()]
+        commands.dispatch_key(state, None, "KEY_CTRL_K")
+        commands.dispatch_key(state, None, None)
+        assert state.pending_keys == ()
+    finally:
+        commands.unregister_command(("KEY_CTRL_K", "q"))
+        commands.unregister_command(("KEY_ALT", "q"))
+
+
+def test_help_consumes_dismissal_key() -> None:
+    session = make_session(["text"], "dismiss")
+    handle_key("KEY_F1", session.active, session)
+    assert session.input_func.values == []
+
+
+def test_cursor_navigation_does_not_join_lines_but_delete_does() -> None:
+    state = create_editor_state(test_mode=True)
+    state.buffer.lines = [BufferLine("abc"), BufferLine("def")]
+    state.cursor_y, state.cursor_x = 1, 0
+
+    handle_key("KEY_LEFT", state)
+    assert (state.cursor_y, state.cursor_x) == (0, 3)
+    assert [line.text for line in state.buffer.lines] == ["abc", "def"]
+
+    state.cursor_y, state.cursor_x = 0, 3
+    delete_char(state)
+    assert [line.text for line in state.buffer.lines] == ["abcdef"]
+
+
+def test_edits_do_not_corrupt_hard_return_marker() -> None:
+    state = create_editor_state(test_mode=True)
+    state.buffer.lines = [BufferLine("abc{f6}"), BufferLine("def")]
+    state.cursor_x = 3
+    delete_char(state)
+    assert state.buffer.lines[0].text == "abcdef"
+
+    state.buffer.lines = [BufferLine("abc{f6}")]
+    state.cursor_x = 3
+    handle_key("x", state)
+    assert state.buffer.lines[0].text == "abcx{f6}"
+
+
+def test_overwrite_undo_and_redo() -> None:
+    state = create_editor_state(test_mode=True)
+    state.buffer.lines = [BufferLine("cat")]
+    mark_clean(state)
+    state.cursor_x = 1
+    handle_key("KEY_INSERT", state)
+    handle_key("r", state)
+    assert state.buffer.lines[0].text == "crt"
+    handle_key("\x1a", state)
+    assert state.buffer.lines[0].text == "cat"
+    assert not state.modified
+    handle_key("\x12", state)
+    assert state.buffer.lines[0].text == "crt"
+
+
+def test_block_copy_and_move() -> None:
+    session = make_session(["one", "two", "three", "four"])
+    state = session.active
+    state.cursor_y = 1
+    send(session, "KEY_CTRL_K")
+    send(session, "b")
+    state.cursor_y = 2
+    send(session, "KEY_CTRL_K")
+    send(session, "k")
+    state.cursor_y = 4
+    send(session, "KEY_CTRL_K")
+    send(session, "c")
+    assert [line.text for line in state.buffer.lines] == [
+        "one", "two", "three", "four", "two", "three"
+    ]
+    assert [line.text for line in session.clipboard] == ["two", "three"]
+
+    state.cursor_y = 0
+    send(session, "KEY_CTRL_K")
+    send(session, "m")
+    assert [line.text for line in state.buffer.lines][:2] == ["two", "three"]
+
+
+def test_reversed_and_read_only_block_moves() -> None:
+    session = make_session(["one", "two", "three", "four"])
+    state = session.active
+    state.block_start = (2, 0)
+    state.block_end = (1, 0)
+    state.cursor_y = 0
+    send(session, "KEY_CTRL_K")
+    send(session, "m")
+    assert [line.text for line in state.buffer.lines] == ["two", "three", "one", "four"]
+
+    state.block_start = (0, 0)
+    state.block_end = (1, 0)
+    state.buffer.lines[1].read_only = True
+    before = [line.text for line in state.buffer.lines]
+    state.cursor_y = 3
+    send(session, "KEY_CTRL_K")
+    send(session, "m")
+    assert [line.text for line in state.buffer.lines] == before
+    assert "read-only" in state.message
+
+
+def test_replace_all_and_individual_ctrl_c() -> None:
+    all_session = make_session(["cat cat", "cat"], "cat", "R", "dog", "A")
+    send(all_session, "KEY_CTRL_K")
+    send(all_session, "f")
+    assert [line.text for line in all_session.active.buffer.lines] == ["dog dog", "dog"]
+
+    individual = make_session(
+        ["cat cat cat"], "cat", "R", "dog", "I", "y", "n", "KEY_CTRL_C"
+    )
+    send(individual, "KEY_CTRL_K")
+    send(individual, "f")
+    assert individual.active.buffer.lines[0].text == "dog cat cat"
+    assert individual.active.message == "Replaced 1 match(es)"
+    assert not individual.should_exit
+
+
+def test_undo_restores_block_and_replacement_to_clean_state() -> None:
+    block_session = make_session(["one", "two"])
+    block_state = block_session.active
+    mark_clean(block_state)
+    block_state.block_start = (0, 0)
+    block_state.block_end = (0, 3)
+    block_state.cursor_y = 2
+    send(block_session, "KEY_CTRL_K")
+    send(block_session, "c")
+    assert block_state.modified
+    send(block_session, "\x1a")
+    assert [line.text for line in block_state.buffer.lines] == ["one", "two"]
+    assert not block_state.modified
+
+    replace_session = make_session(["cat cat"], "cat", "R", "dog", "A")
+    replace_state = replace_session.active
+    mark_clean(replace_state)
+    send(replace_session, "KEY_CTRL_K")
+    send(replace_session, "f")
+    assert replace_state.buffer.lines[0].text == "dog dog"
+    send(replace_session, "\x1a")
+    assert replace_state.buffer.lines[0].text == "cat cat"
+    assert not replace_state.modified
+
+
+def test_find_respects_block_scope_and_read_only_lines() -> None:
+    session = make_session(["needle", "needle", "needle"], "needle", "K")
+    state = session.active
+    state.block_start = (1, 0)
+    state.block_end = (1, 6)
+    state.buffer.lines[1].read_only = True
+    send(session, "KEY_CTRL_K")
+    send(session, "f")
+    assert state.cursor_y == 1
+    assert not state.modified
+
+
+def test_window_split_and_cycle() -> None:
+    session = make_session(["visible"])
+    send(session, "KEY_CTRL_K")
+    send(session, "o")
+    assert len(session.windows) == 2
+    assert session.active_index == 1
+    assert session.active.buffer.lines[0].text == ""
+    send(session, "KEY_CTRL_K")
+    send(session, "p")
+    assert session.active_index == 0
+    send(session, "KEY_CTRL_K")
+    send(session, "n")
+    assert session.active_index == 1
+
+
+def test_close_window_protects_changes_and_keeps_other_pane() -> None:
+    session = make_session(["first"], "c", "d")
+    send(session, "KEY_CTRL_K")
+    send(session, "o")
+    session.active.buffer.lines[0].text = "unsaved"
+    session.active.modified = True
+
+    send(session, "KEY_CTRL_K")
+    send(session, "w")
+    assert len(session.windows) == 2
+    assert session.active.modified
+
+    send(session, "KEY_CTRL_K")
+    send(session, "w")
+    assert len(session.windows) == 1
+    assert session.active.buffer.lines[0].text == "first"
+    assert not session.should_exit
+
+
+def test_closing_last_window_exits_after_discard() -> None:
+    session = make_session(["unsaved"], "d")
+    session.active.modified = True
+    send(session, "KEY_CTRL_K")
+    send(session, "w")
+    assert session.should_exit
+
+
+def test_render_session_draws_horizontal_split(monkeypatch) -> None:
+    session = make_session(["top"])
+    session.windows.append(create_editor_state(width=20, height=24, test_mode=True))
+    session.screen_width = 20
+    session.screen_height = 12
+    calls: list[str] = []
+    monkeypatch.setattr(render.io, "echo", lambda text="", **_kwargs: calls.append(str(text)))
+    monkeypatch.setattr(render.bottombar, "setbottombar", lambda *_args, **_kwargs: True)
+
+    render.render_session(session)
+
+    assert any("-" * 10 in call for call in calls)
+    assert any(call.startswith("{curpos:") for call in calls)
+
+
+def test_render_cell_slicing_does_not_overrun_full_width_characters() -> None:
+    rendered = render._slice_cells("界界", 0, 4)
+    assert rendered == "界界"
+    assert render._display_width(rendered) == 4
+    justified = render.apply_justify("界", render.Justify.CENTER, 5)
+    assert render._display_width(justified) == 5
+
+
+def test_render_center_justification_and_small_terminal(monkeypatch) -> None:
+    session = make_session(["x"])
+    session.active.buffer.lines[0].justify = render.Justify.CENTER
+    session.screen_width = 12
+    session.screen_height = 10
+    calls: list[str] = []
+    monkeypatch.setattr(render.io, "echo", lambda text="", **_kwargs: calls.append(str(text)))
+    monkeypatch.setattr(render.bottombar, "setbottombar", lambda *_args, **_kwargs: True)
+    render.render_session(session)
+    content = next(call for call in calls if call.startswith("1: "))
+    assert render._display_width(content) == 12
+    assert content.index("x") == 7
+
+    session.windows.append(create_editor_state(width=12, height=10, test_mode=True))
+    session.active_index = 1
+    session.screen_height = 3
+    calls.clear()
+    render.render_session(session)
+    assert not any(call.startswith("---") for call in calls)
+    assert sum(1 for call in calls if call.startswith("{curpos:")) == 1
+    assert sum(1 for call in calls if len(call) == 12 and not call.strip()) == 2
+
+    session.screen_height = 1
+    calls.clear()
+    render.render_session(session)
+    assert not any(call.startswith("{curpos:") for call in calls)
+
+
+def test_line_number_clamps_to_last_line() -> None:
+    session = make_session(["one", "two"], "99")
+    send(session, "KEY_CTRL_K")
+    send(session, "l")
+    assert session.active.cursor_y == 1
+
+
+def test_line_number_on_empty_buffer_is_safe() -> None:
+    session = make_session([], "5")
+    send(session, "KEY_CTRL_K")
+    send(session, "l")
+    assert session.active.cursor_y == session.active.cursor_x == 0
+    assert session.active.message == "Empty buffer"
+
+
+def test_save_as_writes_and_clears_modified(tmp_path) -> None:
+    target = tmp_path / "saved.txt"
+    session = make_session(["hello"], str(target))
+    state = session.active
+    state.modified = True
+
+    send(session, "KEY_CTRL_K")
+    send(session, "s")
+
+    assert state.filepath == str(target)
+    assert target.read_bytes() == b"hello\n"
+    assert not state.modified
+
+
+def test_open_cancel_preserves_dirty_buffer() -> None:
+    session = make_session(["unsaved"], "another.txt", "c")
+    state = session.active
+    state.modified = True
+
+    send(session, "KEY_CTRL_K")
+    send(session, "e")
+
+    assert [line.text for line in state.buffer.lines] == ["unsaved"]
+    assert state.filepath is None
+    assert state.modified
+
+
+def test_open_missing_path_starts_new_buffer_after_discard(tmp_path) -> None:
+    target = tmp_path / "new.txt"
+    session = make_session(["unsaved"], str(target), "d")
+    state = session.active
+    state.modified = True
+
+    send(session, "KEY_CTRL_K")
+    send(session, "e")
+
+    assert state.filepath == str(target)
+    assert state.buffer.lines == []
+    assert not state.modified
+
+
+def test_status_truncation_preserves_mode_and_syntax() -> None:
+    state = create_editor_state(filepath="/a/very/long/location/example.py")
+    state.modified = True
+    status = status_left(state, width=28)
+    assert status.startswith("I ")
+    assert "Python" in status
+    assert "*" in status
+
+
+@pytest.mark.parametrize(
+    ("payload", "newline", "final_newline"),
+    [
+        (b"a\nb\n", "\n", True),
+        (b"a\r\nb\r\n", "\r\n", True),
+        (b"a\rb", "\r", False),
+        (b"", "\n", False),
+    ],
+)
+def test_load_save_preserves_newline_and_eof(tmp_path, payload, newline, final_newline):
+    path = tmp_path / "sample.txt"
+    path.write_bytes(payload)
+    buffer = load_file(str(path))
+    state = create_editor_state(filepath=str(path))
+    state.buffer = buffer
+    state.modified = True
+    assert buffer.newline == newline
+    assert buffer.final_newline is final_newline
+    assert save_file(state)
+    assert path.read_bytes() == payload
+    assert state.modified is False
+
+
+def test_load_file_rejects_oversize_and_invalid_utf8(tmp_path):
+    too_big = tmp_path / "big.txt"
+    too_big.write_bytes(b"x" * (1024 * 1024 + 1))
+    with pytest.raises(FileTooLargeError):
+        load_file(str(too_big))
+
+    invalid = tmp_path / "invalid.txt"
+    invalid.write_bytes(b"\xff")
+    with pytest.raises(UnicodeDecodeError):
+        load_file(str(invalid))
+
+    with pytest.raises(FileNotFoundError):
+        load_file(str(tmp_path / "missing.txt"))
+
+    exact = tmp_path / "exact.txt"
+    exact.write_bytes(b"x" * (1024 * 1024))
+    assert len(load_file(str(exact)).lines) == 1
+
+
+def test_atomic_save_failure_keeps_original_and_modified(tmp_path, monkeypatch):
+    path = tmp_path / "keep.txt"
+    path.write_bytes(b"original\n")
+    state = create_editor_state(filepath=str(path))
+    state.buffer = EditorBuffer(lines=[BufferLine("changed")])
+    state.modified = True
+
+    def fail_replace(_src, _dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    assert not save_file(state)
+    assert path.read_bytes() == b"original\n"
+    assert state.modified
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_save_preserves_permissions_and_refuses_read_only_file(tmp_path):
+    path = tmp_path / "permissions.txt"
+    path.write_bytes(b"old\n")
+    path.chmod(0o640)
+    state = create_editor_state(filepath=str(path))
+    state.buffer = EditorBuffer(lines=[BufferLine("new")])
+    state.modified = True
+
+    assert save_file(state)
+    assert path.stat().st_mode & 0o777 == 0o640
+
+    path.chmod(0o444)
+    state.buffer.lines[0].text = "refuse"
+    state.modified = True
+    assert not save_file(state)
+    assert path.read_bytes() == b"new\n"
+    assert state.modified
+
+
+def test_save_through_symlink_updates_target_and_keeps_link(tmp_path):
+    target = tmp_path / "target.txt"
+    link = tmp_path / "link.txt"
+    target.write_bytes(b"old\n")
+    link.symlink_to(target)
+    state = create_editor_state(filepath=str(link))
+    state.buffer = EditorBuffer(lines=[BufferLine("new")])
+    state.modified = True
+
+    assert save_file(state)
+    assert link.is_symlink()
+    assert target.read_bytes() == b"new\n"
+
+
+def test_save_symlink_loop_fails_without_raising(tmp_path):
+    loop = tmp_path / "loop.txt"
+    loop.symlink_to(loop)
+    state = create_editor_state(filepath=str(loop))
+    state.buffer = EditorBuffer(lines=[BufferLine("content")])
+    state.modified = True
+
+    assert not save_file(state)
+    assert state.modified

@@ -1,19 +1,22 @@
 # line/__init__.py
 # Line editor mode - Image BBS-style line-based editor
 
+from __future__ import annotations
+
 from typing import Callable
 
 from ..common import (
+    BufferLine,
     create_editor_state,
-    load_file,
-    save_file,
     get_content,
     init_screen,
+    load_file,
+    mark_clean,
     register_bottombar,
+    register_common_handlers,
+    save_file,
     unregister_bottombar,
     unregister_common_handlers,
-    register_common_handlers,
-    BufferLine,
 )
 
 
@@ -38,7 +41,12 @@ def run(
     )
 
     if filepath:
-        state.buffer = load_file(filepath)
+        try:
+            state.buffer = load_file(filepath)
+            mark_clean(state)
+        except (OSError, UnicodeError, ValueError) as error:
+            io.echo(f"Could not open {filepath}: {error}")
+            state.filepath = None
 
     if len(state.buffer.lines) == 0:
         state.buffer.lines.append(BufferLine(text=""))
@@ -130,32 +138,41 @@ def run(
                 io.echo("Save failed")
                 return False
 
+        def confirm_buffer_change(action: str) -> bool:
+            if not state.modified:
+                return True
+            io.echo(f"Buffer modified before {action}. Save, discard, cancel? (s/d/c)")
+            ch = get_input()
+            if ch and ch.lower() in ("s", "y"):
+                return do_save()
+            return bool(ch and ch.lower() in ("d", "n"))
+
         def do_read() -> None:
             prompt = prompt_line("Read. filename: ")
             if not prompt:
                 io.echo("Read cancelled")
                 return
-            new_buffer = load_file(prompt)
-            if len(new_buffer.lines) == 0 and prompt:
-                io.echo("File not found or empty")
+            try:
+                new_buffer = load_file(prompt)
+            except (OSError, UnicodeError, ValueError) as error:
+                io.echo(f"Could not read {prompt}: {error}")
+                return
+            if not confirm_buffer_change("reading another file"):
+                io.echo("Read cancelled")
                 return
             state.buffer = new_buffer
             state.filepath = prompt
-            state.modified = False
+            mark_clean(state)
             io.echo(f"Read {len(new_buffer.lines)} lines")
 
-        def do_new() -> bool:
-            if state.modified:
-                io.echo("Buffer modified. Save first? (y/n)")
-                ch = get_input()
-                if ch and ch.lower() == "y":
-                    if not do_save():
-                        return False
+        def do_new() -> None:
+            if not confirm_buffer_change("creating a new buffer"):
+                io.echo("New buffer cancelled")
+                return
             state.buffer.lines = [BufferLine(text="")]
             state.filepath = None
-            state.modified = False
+            mark_clean(state)
             io.echo("New buffer")
-            return True
 
         def do_insert() -> None:
             prompt = prompt_integer("Insert at line: ")
@@ -233,12 +250,7 @@ def run(
                 show_help()
                 return True
             elif cmd == "x":
-                if state.modified:
-                    io.echo("File modified. Save? (y/n)")
-                    ch = get_input()
-                    if ch and ch.lower() == "y":
-                        do_save()
-                return False
+                return not confirm_buffer_change("exiting")
             elif cmd == "s":
                 do_save()
                 return True
@@ -249,7 +261,8 @@ def run(
                 do_read()
                 return True
             elif cmd == "n":
-                return do_new()
+                do_new()
+                return True
             elif cmd == "i":
                 do_insert()
                 return True
@@ -326,7 +339,7 @@ def run(
                 if line_num > 0:
                     do_edit(line_num)
             except ValueError:
-                io.echo(f"Invalid input: {repr(ch)}")
+                io.echo(f"Invalid input: {ch!r}")
                 io.echo("{bell}", end="", flush=True)
 
     finally:
