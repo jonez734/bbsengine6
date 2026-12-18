@@ -6,6 +6,9 @@
 - [x] Ctrl-K K marks the end of a block.
 - [x] Ctrl-K C copies the marked block to the cursor position.
 - [x] Ctrl-K M moves the marked block to the cursor position.
+- [x] Ctrl-K B can reposition the block start while retaining the end marker;
+  Ctrl-K K sets/repositions the end marker. Coincident endpoints clear the
+  block and show a timed bottom-bar confirmation.
 - [x] Define and test reversed endpoints, cursor-at-boundary behavior, and
   read-only lines for block operations.
 
@@ -68,3 +71,15 @@
   unknown sequences, Ctrl-C replacement cancellation, and command callbacks.
 - [x] Test block operations, multi-window navigation, dirty-buffer prompts,
   and line-number navigation at empty-file and EOF boundaries.
+
+## Redraw and teardown regression
+
+- [x] Use the supported `{cls}` runtime variable, not `{clear}`, when redrawing
+  or leaving editor screens.
+- [x] Draw rows without relying on implicit `echo()` endings or wrapping; use
+  `end=""`, `wordwrap=False`, and explicit cursor positions.
+- [x] Distinguish standalone CLI teardown from embedded module teardown: CLI
+  exit shuts down the whole bottom bar; embedded exit removes/restores only the
+  editor-owned bar state and leaves host-owned margins/fragments intact.
+- [x] Add PTY coverage for visible typing on both sides of Enter and for each
+  teardown path.
