@@ -61,6 +61,8 @@ class EditorState:
     undo_stack: list[BufferSnapshot] = field(default_factory=list)
     redo_stack: list[BufferSnapshot] = field(default_factory=list)
     message: str = ""
+    transient_message: str = ""
+    transient_message_expires_at: float | None = None
 
 
 def create_editor_state(

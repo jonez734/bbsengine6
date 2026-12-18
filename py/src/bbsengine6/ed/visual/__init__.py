@@ -27,8 +27,9 @@ def run(
     filepath: str | None = None,
     input_func: Callable[[], str | None] | None = None,
     test_mode: bool = False,
+    standalone: bool = False,
 ) -> str | None:
-    if not test_mode:
+    if not test_mode and standalone:
         init_screen()
     # Editor-local key dispatch avoids altering the process-wide inputstring
     # mapping table. The IO layer already supports finite getch timeouts.
@@ -61,11 +62,16 @@ def run(
         screen_height=height,
     )
 
-    if not test_mode:
-        register_bottombar(session)
+    from bbsengine6 import bottombar, io
+
+    bar_state_pushed = False
 
     try:
-        from bbsengine6 import io
+        if not test_mode:
+            if not standalone:
+                bottombar.push()
+                bar_state_pushed = True
+            register_bottombar(session)
 
         def get_input(timeout: float | None = None) -> str | None:
             if input_func is not None:
@@ -100,9 +106,10 @@ def run(
                 break
     finally:
         if not test_mode:
-            io.echo("{clear}", end="", flush=True)
             unregister_bottombar()
-        # Kept for API compatibility with line-editor users. The visual
-        # editor itself does not register global inputstring key callbacks.
+            if standalone:
+                io.echo("{cls}", end="", wordwrap=False, flush=True)
+            elif bar_state_pushed:
+                bottombar.pop()
 
     return get_content(session.active)

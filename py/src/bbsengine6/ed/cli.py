@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 
+from bbsengine6 import bottombar
+
 from . import run as run_editor
 
 
@@ -18,10 +20,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parsed = parser.parse_args(argv)
     editor_args = argparse.Namespace(debug=False)
-    result = run_editor(
-        editor_args,
-        moniker="",
-        mode=parsed.mode,
-        filepath=parsed.filepath,
-    )
+    try:
+        result = run_editor(
+            editor_args,
+            moniker="",
+            mode=parsed.mode,
+            filepath=parsed.filepath,
+            standalone=True,
+        )
+    finally:
+        bottombar.shutdown()
     return 0 if result is not None else 1

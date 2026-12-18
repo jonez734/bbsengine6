@@ -34,15 +34,16 @@ def run(
     filepath: str | None = None,
     input_func: Callable[[], str | None] | None = None,
     test_mode: bool = False,
+    standalone: bool = False,
 ) -> str | None:
     if mode == "visual":
         from .visual import run as visual_run
 
-        return visual_run(args, moniker, filepath, input_func, test_mode)
+        return visual_run(args, moniker, filepath, input_func, test_mode, standalone)
     elif mode == "line":
         from .line import run as line_run
 
-        return line_run(args, moniker, filepath, input_func, test_mode)
+        return line_run(args, moniker, filepath, input_func, test_mode, standalone)
     else:
         raise ValueError(f"Unknown editor mode: {mode}")
 

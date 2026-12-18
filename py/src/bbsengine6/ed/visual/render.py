@@ -12,13 +12,11 @@ from ..common.ui import status_left
 
 
 def render_line(line_num: int, group_id: int | None, soft_wrap: bool, text: str) -> str:
-    if group_id is None:
-        prefix = f"{line_num + 1}: "
-    elif soft_wrap:
+    if soft_wrap and group_id is not None:
         continuation = chr(ord("a") + (line_num - group_id))
         prefix = f"{group_id}{continuation}: "
     else:
-        prefix = f"{group_id}: "
+        prefix = f"{line_num + 1}: "
 
     return prefix + text
 
@@ -100,12 +98,10 @@ def _slice_cells(text: str, offset: int, width: int) -> str:
 
 
 def _line_prefix(line_num: int, group_id: int | None, soft_wrap: bool) -> str:
-    if group_id is None:
-        return f"{line_num + 1}: "
-    if soft_wrap:
+    if soft_wrap and group_id is not None:
         continuation = chr(ord("a") + max(0, line_num - group_id))
         return f"{group_id}{continuation}: "
-    return f"{group_id}: "
+    return f"{line_num + 1}: "
 
 
 def _ensure_visible(state: EditorState, pane_height: int, width: int) -> tuple[int, int]:
@@ -144,7 +140,7 @@ def _ensure_visible(state: EditorState, pane_height: int, width: int) -> tuple[i
 
 def render_session(session: EditorSession, **kwargs) -> None:
     """Render one or more stacked panes and the active-pane status bar."""
-    io.echo("{clear}", end="", flush=True)
+    io.echo("{cls}", end="", wordwrap=False, flush=False)
     if not session.windows:
         return
 
@@ -192,9 +188,17 @@ def render_session(session: EditorSession, **kwargs) -> None:
                 else:
                     shown_text = _slice_cells(expanded_text, state.scroll_x, content_width)
                 display_line = shown_prefix + shown_text
-                io.echo(_slice_cells(display_line, 0, width))
+                row_text = _slice_cells(display_line, 0, width)
             else:
-                io.echo(" " * width)
+                row_text = " " * width
+            screen_line = screen_row + row_offset
+            io.echo(
+                f"{{curpos:{screen_line},1}}",
+                end="",
+                wordwrap=False,
+                flush=False,
+            )
+            io.echo(row_text, end="", wordwrap=False, flush=False)
 
         if window_index == session.active_index:
             line = state.buffer.lines[state.cursor_y].text if state.buffer.lines else ""
@@ -209,14 +213,25 @@ def render_session(session: EditorSession, **kwargs) -> None:
 
         screen_row += pane_height
         if pane_index < rendered_count - 1:
-            io.echo(("-" * width)[:width])
+            io.echo(
+                f"{{curpos:{screen_row},1}}",
+                end="",
+                wordwrap=False,
+                flush=False,
+            )
+            io.echo(("-" * width)[:width], end="", wordwrap=False, flush=False)
             screen_row += 1
 
     cursor_y, cursor_x = active_cursor
     if total_height > 1:
         cursor_y = max(1, min(total_height - 1, cursor_y))
         cursor_x = max(1, min(width, cursor_x))
-        io.echo(f"{{curpos:{cursor_y},{cursor_x}}}", end="", flush=True)
+        io.echo(
+            f"{{curpos:{cursor_y},{cursor_x}}}",
+            end="",
+            wordwrap=False,
+            flush=True,
+        )
 
     left = status_left(active, width=max(1, width - 12))
     if pane_count > 1:

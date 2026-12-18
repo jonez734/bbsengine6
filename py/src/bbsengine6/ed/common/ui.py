@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import time
+
 from bbsengine6 import bottombar, io
 
 from .state import EditorSession, EditorState
@@ -19,7 +21,7 @@ def init_screen() -> None:
 
 
 def show_help() -> None:
-    io.echo("{clear}")
+    io.echo("{cls}", end="", wordwrap=False, flush=True)
     io.echo("{bold}Editor Help{/bold}")
     io.echo("")
     io.echo("Arrow keys     : Navigate without editing text")
@@ -37,14 +39,14 @@ def show_help() -> None:
     io.echo("Ctrl+K s/e/f   : Save / open / find")
     io.echo("Ctrl+K n/p/o   : Next / previous / split window")
     io.echo("")
-    io.echo("Press any key to continue...")
+    io.echo("Press any key to continue...", end="", flush=True)
 
 
 def show_notifications(moniker: str | None) -> None:
     if not moniker:
         return
 
-    io.echo("{clear}")
+    io.echo("{cls}", end="", wordwrap=False, flush=True)
     try:
         from bbsengine6.io.getch import _show_pending_notifications
 
@@ -90,6 +92,17 @@ def editor_status_fragment(**kwargs) -> str:
 
 
 def status_left(state: EditorState, width: int | None = None) -> str:
+    if state.transient_message:
+        expires_at = state.transient_message_expires_at
+        if expires_at is not None and time.monotonic() >= expires_at:
+            state.transient_message = ""
+            state.transient_message_expires_at = None
+        else:
+            mode = "O" if state.overwrite_mode else "I"
+            modified = " *" if state.modified else ""
+            parts = f"{mode}{modified} | {state.transient_message}"
+            return parts[:width] if width else parts
+
     name = state.filepath if state.filepath else "(new file)"
     basename = name.rsplit("/", 1)[-1]
     extension = basename.rsplit(".", 1)

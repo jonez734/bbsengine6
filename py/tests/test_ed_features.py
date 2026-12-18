@@ -123,23 +123,105 @@ def test_block_copy_and_move() -> None:
     session = make_session(["one", "two", "three", "four"])
     state = session.active
     state.cursor_y = 1
-    send(session, "KEY_CTRL_K")
-    send(session, "b")
+    send(session, "\x0b")
+    send(session, "B")
     state.cursor_y = 2
-    send(session, "KEY_CTRL_K")
-    send(session, "k")
+    send(session, "\x0b")
+    send(session, "K")
     state.cursor_y = 4
-    send(session, "KEY_CTRL_K")
-    send(session, "c")
+    send(session, "\x0b")
+    send(session, "C")
     assert [line.text for line in state.buffer.lines] == [
         "one", "two", "three", "four", "two", "three"
     ]
     assert [line.text for line in session.clipboard] == ["two", "three"]
 
     state.cursor_y = 0
-    send(session, "KEY_CTRL_K")
+    send(session, "\x0b")
     send(session, "m")
     assert [line.text for line in state.buffer.lines][:2] == ["two", "three"]
+
+
+def test_block_start_notice_is_visible_then_expires(monkeypatch) -> None:
+    now = [10.0]
+    monkeypatch.setattr(commands.time, "monotonic", lambda: now[0])
+    session = make_session(["one", "two"])
+    state = session.active
+
+    send(session, "\x0b")
+    send(session, "B")
+    assert state.block_start == (0, 0)
+    assert state.block_end is None
+    assert "Block start set" in status_left(state, width=80)
+
+    # A new start can be repositioned while retaining the existing end.
+    state.block_end = (1, 3)
+    now[0] = 11.0
+    state.cursor_y = 1
+    send(session, "\x0b")
+    send(session, "B")
+    assert state.block_end == (1, 3)
+    assert state.block_start == (1, 0)
+
+    now[0] = 15.0
+    assert "Block start set" not in status_left(state, width=80)
+    assert state.transient_message == ""
+
+
+def test_block_markers_at_same_position_clear_selection_with_notice():
+    session = make_session(["one", "two"])
+    state = session.active
+
+    send(session, "\x0b")
+    send(session, "B")
+    send(session, "\x0b")
+    send(session, "K")
+
+    assert state.block_start is None
+    assert state.block_end is None
+    assert "Block cleared" in status_left(state, width=80)
+
+
+def test_block_markers_on_same_line_but_different_columns_remain_set():
+    session = make_session(["one"])
+    state = session.active
+
+    state.cursor_x = 0
+    send(session, "\x0b")
+    send(session, "B")
+    state.cursor_x = 1
+    send(session, "\x0b")
+    send(session, "K")
+
+    assert state.block_start == (0, 0)
+    assert state.block_end == (0, 1)
+    assert commands._block_bounds(state) == (0, 0)
+
+
+def test_repositioned_block_start_is_used_by_move():
+    session = make_session(["one", "two", "three", "four", "five"])
+    state = session.active
+
+    state.cursor_y = 0
+    send(session, "\x0b")
+    send(session, "B")
+    state.cursor_y = 2
+    send(session, "\x0b")
+    send(session, "K")
+
+    # Narrow the selection by moving only its start; keep the end at line 3.
+    state.cursor_y = 1
+    send(session, "\x0b")
+    send(session, "B")
+    assert state.block_start == (1, 0)
+    assert state.block_end == (2, 0)
+
+    state.cursor_y = len(state.buffer.lines)
+    send(session, "\x0b")
+    send(session, "M")
+    assert [line.text for line in state.buffer.lines] == [
+        "one", "four", "five", "two", "three"
+    ]
 
 
 def test_reversed_and_read_only_block_moves() -> None:
@@ -263,14 +345,23 @@ def test_render_session_draws_horizontal_split(monkeypatch) -> None:
     session.windows.append(create_editor_state(width=20, height=24, test_mode=True))
     session.screen_width = 20
     session.screen_height = 12
-    calls: list[str] = []
-    monkeypatch.setattr(render.io, "echo", lambda text="", **_kwargs: calls.append(str(text)))
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        render.io,
+        "echo",
+        lambda text="", **kwargs: calls.append((str(text), kwargs)),
+    )
     monkeypatch.setattr(render.bottombar, "setbottombar", lambda *_args, **_kwargs: True)
 
     render.render_session(session)
 
-    assert any("-" * 10 in call for call in calls)
-    assert any(call.startswith("{curpos:") for call in calls)
+    assert any("{cls}" in text for text, _kwargs in calls)
+    assert any("-" * 10 in text for text, _kwargs in calls)
+    assert any(text.startswith("{curpos:") for text, _kwargs in calls)
+    assert all(
+        kwargs.get("end") == "" and kwargs.get("wordwrap") is False
+        for _text, kwargs in calls
+    )
 
 
 def test_render_cell_slicing_does_not_overrun_full_width_characters() -> None:
@@ -279,6 +370,7 @@ def test_render_cell_slicing_does_not_overrun_full_width_characters() -> None:
     assert render._display_width(rendered) == 4
     justified = render.apply_justify("界", render.Justify.CENTER, 5)
     assert render._display_width(justified) == 5
+    assert render._line_prefix(1, 1, False) == "2: "
 
 
 def test_render_center_justification_and_small_terminal(monkeypatch) -> None:
@@ -300,7 +392,9 @@ def test_render_center_justification_and_small_terminal(monkeypatch) -> None:
     calls.clear()
     render.render_session(session)
     assert not any(call.startswith("---") for call in calls)
-    assert sum(1 for call in calls if call.startswith("{curpos:")) == 1
+    assert [
+        call for call in calls if call.startswith("{curpos:")
+    ] == ["{curpos:1,1}", "{curpos:2,1}", "{curpos:1,4}"]
     assert sum(1 for call in calls if len(call) == 12 and not call.strip()) == 2
 
     session.screen_height = 1
@@ -372,6 +466,43 @@ def test_status_truncation_preserves_mode_and_syntax() -> None:
     assert status.startswith("I ")
     assert "Python" in status
     assert "*" in status
+
+
+def test_text_prompt_places_input_origin_after_bottom_bar_label(monkeypatch):
+    state = create_editor_state(test_mode=False)
+    calls = []
+    monkeypatch.setattr(
+        commands.bottombar,
+        "push",
+        lambda **kwargs: calls.append(("push", kwargs)),
+    )
+    monkeypatch.setattr(
+        commands.bottombar, "pop", lambda: calls.append(("pop", {}))
+    )
+    monkeypatch.setattr(commands.bottombar.terminal, "lines", lambda: 20)
+    monkeypatch.setattr(commands.bottombar.terminal, "width", lambda: 80)
+    monkeypatch.setattr(commands.io, "rendered_length", len)
+    monkeypatch.setattr(
+        commands.io,
+        "echo",
+        lambda text="", **kwargs: calls.append(("echo", (text, kwargs))),
+    )
+    monkeypatch.setattr(
+        commands.io,
+        "inputstring",
+        lambda prompt, **kwargs: calls.append(("inputstring", (prompt, kwargs)))
+        or "needle",
+    )
+
+    assert commands._prompt_text(state, None, "Search: ") == "needle"
+    assert calls[0] == ("push", {"left": "Search: ", "fragments": []})
+    assert calls[1][0] == "echo"
+    assert calls[1][1][0] == "{curpos:20,9}"
+    assert calls[2] == (
+        "inputstring",
+        ("", {"bottombar": False, "max_width": 70}),
+    )
+    assert calls[3] == ("pop", {})
 
 
 @pytest.mark.parametrize(
@@ -475,3 +606,30 @@ def test_save_symlink_loop_fails_without_raising(tmp_path):
 
     assert not save_file(state)
     assert state.modified
+
+
+def test_embedded_visual_cleanup_restores_only_editor_bar_scope(monkeypatch):
+    from bbsengine6 import bottombar
+    from bbsengine6.ed import visual
+    from bbsengine6.io import terminal
+
+    calls = []
+    monkeypatch.setattr(terminal, "width", lambda: 80)
+    monkeypatch.setattr(terminal, "lines", lambda: 24)
+    monkeypatch.setattr(visual, "init_screen", lambda: calls.append("init"))
+    monkeypatch.setattr(visual, "register_bottombar", lambda *_args: calls.append("register"))
+    monkeypatch.setattr(visual, "unregister_bottombar", lambda: calls.append("unregister"))
+    monkeypatch.setattr(visual.render, "render_session", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(bottombar, "push", lambda: calls.append("push"))
+    monkeypatch.setattr(bottombar, "pop", lambda: calls.append("pop"))
+    monkeypatch.setattr(bottombar, "shutdown", lambda: calls.append("shutdown"))
+
+    visual.run(
+        args=None,
+        moniker="test",
+        input_func=lambda: None,
+        test_mode=False,
+        standalone=False,
+    )
+
+    assert calls == ["push", "register", "unregister", "pop"]

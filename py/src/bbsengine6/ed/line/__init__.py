@@ -26,12 +26,13 @@ def run(
     filepath: str | None = None,
     input_func: Callable[[], str | None] | None = None,
     test_mode: bool = False,
+    standalone: bool = False,
 ) -> str | None:
-    if not test_mode:
+    if not test_mode and standalone:
         init_screen()
     register_common_handlers()
 
-    from bbsengine6 import io
+    from bbsengine6 import bottombar, io
 
     width = io.terminal.width() if not test_mode else 80
     height = io.terminal.height() if not test_mode else 15
@@ -51,10 +52,14 @@ def run(
     if len(state.buffer.lines) == 0:
         state.buffer.lines.append(BufferLine(text=""))
 
-    if not test_mode:
-        register_bottombar(state)
+    bar_state_pushed = False
 
     try:
+        if not test_mode:
+            if not standalone:
+                bottombar.push()
+                bar_state_pushed = True
+            register_bottombar(state)
 
         def get_input() -> str | None:
             if input_func is not None:
@@ -86,8 +91,7 @@ def run(
             for i in range(start, min(end, len(state.buffer.lines))):
                 line = state.buffer.lines[i]
                 text = line.text
-                if text.endswith("{f6}"):
-                    text = text[:-3]
+                text = text.removesuffix("{f6}")
                 io.echo(f"{i + 1}: {text}")
 
         def display_page(start: int, page_size: int) -> bool:
@@ -97,7 +101,7 @@ def run(
             return has_more
 
         def show_help() -> None:
-            io.echo("{clear}")
+            io.echo("{cls}", end="", wordwrap=False, flush=True)
             io.echo("{bold}Line Editor Commands:{normal}")
             io.echo(".h - Help")
             io.echo(".e - Edit line")
@@ -115,7 +119,7 @@ def run(
                 io.getch()
 
         def do_list() -> None:
-            io.echo("{clear}")
+            io.echo("{cls}", end="", wordwrap=False, flush=True)
             if len(state.buffer.lines) == 0:
                 io.echo("(empty)")
             else:
@@ -282,7 +286,7 @@ def run(
 
         while running:
             if not test_mode:
-                io.echo("{clear}")
+                io.echo("{cls}", end="", wordwrap=False, flush=True)
                 display_page(0, page_size)
 
             io.echo("")
@@ -344,8 +348,11 @@ def run(
 
     finally:
         if not test_mode:
-            io.echo("{clear}", end="", flush=True)
             unregister_bottombar()
+            if standalone:
+                io.echo("{cls}", end="", wordwrap=False, flush=True)
+            elif bar_state_pushed:
+                bottombar.pop()
         unregister_common_handlers()
 
     return get_content(state)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -139,7 +140,17 @@ def _prompt_text(state: EditorState, session: EditorSession | None, prompt: str)
         return None
     try:
         bottombar.push(left=prompt, fragments=[])
-        return io.inputstring(prompt)
+        prompt_width = io.rendered_length(prompt)
+        bar_width = max(1, bottombar.terminal.width() - 2)
+        input_width = max(1, bar_width - prompt_width)
+        prompt_col = prompt_width + 1
+        io.echo(
+            f"{{curpos:{bottombar.terminal.lines()},{prompt_col}}}",
+            end="",
+            wordwrap=False,
+            flush=True,
+        )
+        return io.inputstring("", bottombar=False, max_width=input_width)
     finally:
         bottombar.pop()
 
@@ -308,12 +319,37 @@ def _block_bounds(state: EditorState) -> tuple[int, int] | None:
 
 def _mark_block_start(state: EditorState, _session: EditorSession | None) -> None:
     state.block_start = (state.cursor_y, state.cursor_x)
-    state.message = "Block start marked"
+    if _clear_collapsed_block(state):
+        return
+    _set_transient_message(state, "Block start set — Ctrl-K K marks the end")
 
 
 def _mark_block_end(state: EditorState, _session: EditorSession | None) -> None:
     state.block_end = (state.cursor_y, state.cursor_x)
-    state.message = "Block end marked"
+    if _clear_collapsed_block(state):
+        return
+    if state.block_start is None:
+        _set_transient_message(state, "Block end set — Ctrl-K B marks the start")
+    else:
+        _set_transient_message(state, "Block end set")
+
+
+def _clear_collapsed_block(state: EditorState) -> bool:
+    if state.block_start is None or state.block_end is None:
+        return False
+    if state.block_start != state.block_end:
+        return False
+    state.block_start = None
+    state.block_end = None
+    _set_transient_message(state, "Block cleared")
+    return True
+
+
+def _set_transient_message(
+    state: EditorState, message: str, duration: float = 3.0
+) -> None:
+    state.transient_message = message
+    state.transient_message_expires_at = time.monotonic() + duration
 
 
 def _copy_block(state: EditorState, session: EditorSession | None) -> None:
@@ -328,7 +364,7 @@ def _copy_block(state: EditorState, session: EditorSession | None) -> None:
     state.modified = True
     if session is not None:
         session.clipboard = copy.deepcopy(copied)
-    state.message = f"Copied {len(copied)} lines"
+    _set_transient_message(state, f"Copied {len(copied)} line(s)")
 
 
 def _move_block(state: EditorState, _session: EditorSession | None) -> None:
