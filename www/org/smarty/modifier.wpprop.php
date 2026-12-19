@@ -4,7 +4,7 @@
 
 /**
  * Smarty plugin to evaluate wpprop codes
- * @package bbsengine4
+ * @package bbsengine6
  */
 
 
@@ -14,7 +14,7 @@
  *
  * began Sat Jun 29 13:17:30 CDT 2002 by Chad Hendry.
  *
- * @package bbsengine4
+ * @package bbsengine6
  */
 
 

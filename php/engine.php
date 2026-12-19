@@ -725,7 +725,7 @@ function buildchoices($choices=[])
 /*
 function buildbreadcrumbs($sigpath, $skiptop=true, $hidepath=null)
 {
-//  logentry("bbsengine4.buildbreadcrumbs.100: sigpath=".var_export($sigpath, true)." skiptop=".var_export($skiptop, true));
+//  logentry("bbsengine6.buildbreadcrumbs.100: sigpath=".var_export($sigpath, true)." skiptop=".var_export($skiptop, true));
   $pdo = databaseconnect(SYSTEMDSN4);
   $sql = "select title, path, uri from engine.sig where path @> ? order by path asc";
   $dat = [$sigpath];
@@ -757,7 +757,7 @@ function buildbreadcrumbs($sigpath, $skiptop=true, $hidepath=null)
 /**
  * builds a valid ltree label from the given buffer
  * f.e.: m-a-s-h -> m_a_s_h
- * @since 20230704 copied from bbsengine5
+   * @since 20230704 added to bbsengine6
  */
 function buildlabel($buf)
 {
@@ -776,7 +776,7 @@ function buildlabel($buf)
 }
 
 /**
- * @since 20230704 copied from bbsengine5
+   * @since 20230704 added to bbsengine6
  * @return string
 */
 function normalizelabelpath()
@@ -816,13 +816,13 @@ function normalizelabelpath()
  * original idea from http://www.bin-co.com/php//scripts/filesystem/join_path/
  * re-written to not use for loops (array_filter, join instead)
  *
- * @since 20240619 copied from bbsengine5
+   * @since 20240619 added to bbsengine6
  * @todo consider using preg_replace
  */
 function joinpath()
 {
     $arguments = func_get_args();
-//    logentry("bbsengine5.joinpath.100: arguments=".var_export($arguments, true));
+//    logentry("bbsengine6.joinpath.100: arguments=".var_export($arguments, true));
     $arguments = array_filter($arguments);
 
     $path = join(DIRECTORY_SEPARATOR, $arguments);
@@ -836,7 +836,7 @@ function joinpath()
 //    $path = str_replace(DIRECTORY_SEPARATOR.DIRECTORY_SEPARATOR, DIRECTORY_SEPARATOR, $path);
 //    logentry("joinpath.160: after // removal: path=".var_export($path, true));
 
-//    logentry("bbsengine5.joinpath.120: path=".var_export($path, true));
+//    logentry("bbsengine6.joinpath.120: path=".var_export($path, true));
     if ($path[0] === DIRECTORY_SEPARATOR)
     {
       $path = substr($path, 1);
@@ -851,7 +851,7 @@ function joinpath()
 }
 
 /**
- * @since 20240621 copied from bbsengine4
+   * @since 20240621 added to bbsengine6
  */
 function normalizeuri($uri)
 {
@@ -952,7 +952,7 @@ function decode_entities($str)
 }
 
 /**
- * @since 20240626 copied from bbsengine4
+   * @since 20240626 added to bbsengine6
  *
  */
 function getsig($labelpath, $subsigs=true)
@@ -988,7 +988,7 @@ function getsig($labelpath, $subsigs=true)
 }
 
 /**
- * @since 20240626 copied from bbsengine4
+   * @since 20240626 added to bbsengine6
  * @return boolean
  * @param string op delete, edit, add, view
  * @param dictionary sig dictionary containing a sig record
@@ -1335,22 +1335,24 @@ function handleform($form, $callback)
   }
 
   /**
-   * @since 20240807 copied from bbsengine5
+    * @since 20240807 added to bbsengine6
    */
   function buildnewpasswordfieldset($form)
   {
    $fieldset = $form->addElement("fieldset");
    $fieldset->setLabel("password");
-   $newpassword = $fieldset->addElement("password", "password", array("style" => "width: 200px;"))->setLabel("password:");
-   $newpassword->addRule("required", "'Password' is a required field.");
-   $repeatpassword = $fieldset->addElement("password", "repeatpassword", array("style" => "width: 200px;"))->setLabel("repeat password:");
+    $newpassword = $fieldset->addElement("password", "password", array("style" => "width: 200px;"))->setLabel("password:");
+    $newpassword->setAttribute("maxlength", (string)\bbsengine6\password\BCRYPT_MAX_BYTES);
+    $newpassword->addRule("required", "'Password' is a required field.");
+    $repeatpassword = $fieldset->addElement("password", "repeatpassword", array("style" => "width: 200px;"))->setLabel("repeat password:");
+    $repeatpassword->setAttribute("maxlength", (string)\bbsengine6\password\BCRYPT_MAX_BYTES);
    $repeatpassword->addRule("required", "'PasswordRepeat' is a required field.");
   // $newPassword->addRule("nonempty")->and_($repPassword->createRule("nonempty"))->or_($repPassword->createRule("eq", "The passwords do not match", $newPassword));
    $repeatpassword->addRule("eq", "The passwords do not match.", $newpassword);
    return;
   }
   /**
-   * @since 20240807 copied from bbsengine5
+    * @since 20240807 added to bbsengine6
    */
   function buildchangepasswordfieldset($form, $data=array())
   {

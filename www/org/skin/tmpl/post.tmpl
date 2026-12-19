@@ -1,14 +1,13 @@
-{* $Id: post.tmpl 1821 2011-08-15 18:41:18Z jam $ *}
-{*  {$post|@var_dump} *} 
+{* bbsengine6 org post view *}
 
 <div class="blurb post">
  <div class="header">
-<h1>{$post.title|escape}</h1>
-<div class="metadata">{$post.datepostedepoch|datestamp}
-{if $post.postedbyid > 0}
- by {$post.postedbyname|escape}
+<h1>{$data.post.title|escape:'html'}</h1>
+<div class="metadata">{$data.post.datepostedepoch|datestamp}
+{if $data.post.postedbyid > 0}
+ by {$data.post.postedbyname|escape:'html'}
 {/if}
-{if $post.membersonly == True}
+{if $data.post.membersonly == True}
 [Members Only]
 {/if}
 {*
@@ -19,24 +18,24 @@ in <a href="{$smarty.const.TEOSURL}{$post.teosurl}">{$post.sigtitle|escape}</a>
 </div> {* metadata *}
  </div> {* header *}
 <div class="body">
-{$post.body|escape|wpprop}
+{$data.post.body|escape:'html'|wpprop}
 </div> {* body *}
 
 <div class="footer">
  <div class="options">
   <ul>
 {if $currentaction <> "view"}
-<li><a href="/post-view-{$post.id}">view</a></li>
+<li><a href="/php/post.php?mode=view&amp;id={$data.post.id}">view</a></li>
 {/if}
-  {if $currentmember.flags.ADMIN}
-   <li><a href="/post-edit-{$post.id}">edit</a></li>
+   {if $currentmember.flags.ADMIN || $currentmember.flags.SYSOP}
+    <li><a href="/php/post.php?mode=edit&amp;id={$data.post.id}">edit</a></li>
 {*
    {if $post.frozen == 'f'}
      <li><a href="/post-freeze-{$post.id}">freeze</a></li>
    {else}
      <li><a href="/post-thaw-{$post.id}">thaw</a></li>
    {/if} *} {* freeze/thaw *}
-   <li><a href="/post-delete-{$post.id}">delete</a></li>
+    <li><a href="/php/post.php?mode=delete&amp;id={$data.post.id}">delete</a></li>
   {/if} {* admin check *}
 {*  {if $post.frozen == 'f' and $currentmember.flags.AUTHENTICATED}
    <li><a href="/post-reply-{$post.id}">reply</a></li> 
@@ -51,7 +50,7 @@ no replies
 {elseif $post.replycount == 1}
 1 reply
 {else}
-{$post.replycount} replies
+{$data.post.replycount} replies
 {/if}
 *}
 </div> {* replycount *}

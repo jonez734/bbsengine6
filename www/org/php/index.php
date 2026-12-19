@@ -28,42 +28,31 @@ class index
 
   function _latestrelease()
   {
-    $sql = "select releaseid from repo.latestrelease where projectname=:projectname";
-    $stmt = $this->dbh->prepare($sql);
-    $dat = ["projectname" => CURRENTPROJECTNAME];
-    $stmt->execute($dat);
-    $res = $stmt->fetch();
-    $res = $this->dbh->getOne($sql);
-//    logentry("index.99: res=".var_export($res, True));
-    if (PEAR::isError($res))
-    {
-      logentry("index.100: " . $res->toString());
-    }
-    $release = array();
-    $files = [];
-    if ($res !== null)
-    {
-      $sql = "select * from repo.file as f where f.releaseid=:releaseid and f.hidden='f' order by f.filepath";
-      $dat = ["releaseid" => $releaseid];
-      $stmt = $this->dbh->prepare($sql);
-      $stmt->execute($dat);
-      if ($stmt->rowcount() === 0)
-      {
+    try {
+      $stmt = $this->dbh->prepare(
+        "SELECT releaseid FROM repo.latestrelease WHERE projectname = :projectname"
+      );
+      $stmt->execute(["projectname" => CURRENTPROJECTNAME]);
+      $releaseId = $stmt->fetchColumn();
+      if ($releaseId === false || !is_numeric($releaseId)) {
         return null;
       }
-      $res = $this->dbh->fetchAll();
-      foreach ($res as $rec)
-      {
-        $file = $rec;
-        $file["name"] = basename($rec["filepath"]);
 
-        $files[] = $file;
+      $stmt = $this->dbh->prepare(
+        "SELECT * FROM repo.file AS f WHERE f.releaseid = :releaseid " .
+        "AND f.hidden = 'f' ORDER BY f.filepath"
+      );
+      $stmt->execute(["releaseid" => (int)$releaseId]);
+      $files = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+      foreach ($files as &$file) {
+        $file["name"] = basename((string)$file["filepath"]);
       }
-
-      $release["files"] = $files;
+      unset($file);
+      return ["files" => $files];
+    } catch (\Throwable $e) {
+      \bbsengine6\util\logentry("index.latestrelease: lookup failed");
+      return null;
     }
-
-    return $release;
   }
 
   function docsort($a, $b)

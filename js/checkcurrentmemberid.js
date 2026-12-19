@@ -6,7 +6,7 @@ $(document).ready(function() {
   'use strict';
 
   async function checkcurrentmemberid() {
-    const be = bbsengine();
+    const be = typeof bbsengine === "function" ? bbsengine() : null;
     if (!be) {
       console.error("checkcurrentmemberid.100: bbsengine() returned null");
       return;
@@ -14,7 +14,7 @@ $(document).ready(function() {
 
     try {
       const currentmoniker = await be.getcurrentmoniker();
-      be.logentry("checkcurrentmemberid.110: currentmoniker=" + JSON.stringify(currentmoniker));
+      be.logentry("checkcurrentmemberid.110: current member state checked");
     } catch (err) {
       console.error("checkcurrentmemberid.120: error fetching moniker:", err);
     }

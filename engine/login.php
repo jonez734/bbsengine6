@@ -16,92 +16,101 @@ require_once("libmember.php");
 use bbsengine6\util\logentry;
 use bbsengine6\member\lib as memberlib;
 
+function login_find_member($login, $password): ?array
+{
+    if (!is_string($login) || !is_string($password)
+        || trim($login) === "" || strlen($login) > 255 || strlen($password) > 4096) {
+        return null;
+    }
+    $login = trim($login);
+
+    try {
+        $pdo = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
+        $stmt = $pdo->prepare(
+            "SELECT * FROM engine.member WHERE loginid = :loginid " .
+            "OR lower(moniker) = lower(:moniker) OR lower(email) = lower(:email)"
+        );
+        $stmt->execute([":loginid" => $login, ":moniker" => $login, ":email" => $login]);
+        $matches = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        if (count($matches) !== 1) {
+            return null;
+        }
+
+        $member = $matches[0];
+        $moniker = $member["moniker"] ?? null;
+        if (!is_string($moniker) || $moniker === ""
+            || memberlib\checkpassword($password, $moniker) !== true
+            || memberlib\approved($moniker) !== true
+            || memberlib\checkflag("EMAILVERIFIED", $moniker) !== true) {
+            return null;
+        }
+        return $member;
+    } catch (\Throwable $e) {
+        logentry("login: credential verification failed");
+        return null;
+    }
+}
+
 function login_checklogin(array $args): bool
 {
-    logentry("checklogin.50: args=" . var_export(\bbsengine6\util\redact_secrets($args), true));
+    logentry("login.checklogin: validating submitted credentials");
+    return login_find_member($args["login"] ?? null, $args["password"] ?? null) !== null;
+}
 
-    $login = $args["login"];
-    $password = $args["password"];
-    
-    $sql = "select moniker from engine.member where (loginid=:login or moniker=:login or email=:login) and password=crypt(:password, password) and verifiedbyid is not null";
-    $dat = ["login" => $login, "password" => $password];
-    $pdo = \bbsengine6\database\connect(\config\SYSTEMDSN);
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($dat);
-    if ($stmt->rowCount() === 0)
-    {
-        return false;
+function login_rotate_session_id(): bool
+{
+    $previousAuth = [];
+    foreach (["currentmoniker", "currentmemberid"] as $key) {
+        if (array_key_exists($key, $_SESSION)) {
+            $previousAuth[$key] = $_SESSION[$key];
+        }
     }
-    $moniker = $stmt->fetchColumn();
-    
-    if (memberlib\checkpassword($password, $moniker) === false)
-    {
-        logentry("{$moniker} failed password check");
-        return false;
-    }
-    
-    $verified = memberlib\checkflag("verified", $moniker);
-    if ($verified !== true)
-    {
-        logentry("{$moniker} tried to login but has not been validated");
-        return false;
-    }
-    
-    if (memberlib\updatelastlogin($moniker) === false)
-    {
-        logentry("failed to update lastlogin for {$moniker}");
+
+    // Keep the old record until normal expiry, but ensure it cannot retain
+    // authentication if this login replaces an already-authenticated session.
+    unset($_SESSION["currentmoniker"], $_SESSION["currentmemberid"]);
+    if (!session_regenerate_id(false)) {
+        foreach ($previousAuth as $key => $value) {
+            $_SESSION[$key] = $value;
+        }
+        logentry("login: failed to rotate session ID after authentication");
         return false;
     }
 
-    \bbsengine6\util\actionlog(action: "login", moniker: $moniker);
-
-    logentry("{$moniker} login success!");
     return true;
 }
 
 function login_validate(array $values): bool
 {
-    $login = $values["login"] ?? null;
-    $password = $values["password"] ?? null;
+    $member = login_find_member($values["login"] ?? null, $values["password"] ?? null);
+    if ($member === null) {
+        return false;
+    }
+    $moniker = $member["moniker"];
 
-    logentry("login.100: login=" . var_export($login, true) . " password=***");
-    
-    $sql = "select * from engine.member where (loginid=:login or moniker=:login or email=:login) and password=crypt(:password, password)";
-    $dat = ["login" => $login, "password" => $password];
-    
-    $pdo = \bbsengine6\database\connect(\config\SYSTEMDSN);
-
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($dat);
-    if ($stmt->rowCount() === 0)
-    {
+    if (!login_rotate_session_id()) {
         return false;
     }
 
-    $member = $stmt->fetch();
-    $memberid = $member["id"];
-    $moniker = $member["moniker"];
-
-    logentry("engine.login.100: moniker=" . var_export($moniker, true) . " memberid=" . var_export($memberid, true));
     memberlib\setcurrentmoniker($moniker);
-    memberlib\setcurrentid($memberid);
+    if (isset($member["id"]) && is_numeric($member["id"])) {
+        memberlib\setcurrentid((int)$member["id"]);
+    } else {
+        unset($_SESSION["currentmemberid"]);
+    }
 
-    session_regenerate_id(true);
-
-    $options = [
-        "expires" => time() + \config\SESSIONCOOKIEEXPIRE,
-        "path" => \config\SESSIONCOOKIEPATH,
-        "domain" => \config\SESSIONCOOKIEDOMAIN,
-        "secure" => 1,
-        "SameSite" => "Lax"
-    ];
-    setcookie(session_name(), session_id(), $options);
-
-    memberlib\setflag("AUTHENTICATED", 1, $memberid);
+    if (memberlib\setflag("AUTHENTICATED", true, $moniker) !== true) {
+        unset($_SESSION["currentmoniker"], $_SESSION["currentmemberid"]);
+        return false;
+    }
+    if (memberlib\updatelastlogin($moniker) !== true) {
+        memberlib\setflag("AUTHENTICATED", false, $moniker);
+        unset($_SESSION["currentmoniker"], $_SESSION["currentmemberid"]);
+        return false;
+    }
 
     \bbsengine6\page\redirect("OK -- logged in");
-    
-    logentry("login.20: success for " . var_export($moniker, true) . " (#{$memberid})");
+    logentry("login: success for moniker=" . var_export($moniker, true));
     return true;
 }
 
@@ -112,10 +121,12 @@ function login_buildloginfieldset(object $form): void
 
     $loginField = $fieldset->addElement("text", "login");
     $loginField->setLabel("Moniker");
+    $loginField->setAttribute("maxlength", "255");
     $loginField->addRule("required", "'Moniker' is a required field");
 
     $password = $fieldset->addElement("password", "password");
     $password->setLabel("Password");
+    $password->setAttribute("maxlength", "4096");
     $password->addRule("required", "'Password' is a required field");
     
     $fieldset->addRule("callback", "'Moniker' or 'Password' incorrect.", "login_checklogin");
@@ -139,6 +150,14 @@ function login_run(array $args = []): bool
     $const = [];
     $form->addDataSource(new \bbsengine6\Form\DataSource\ArrayDataSource($const));
 
+    if ($form->isSubmitted()
+        && (($_SERVER["REQUEST_METHOD"] ?? "") !== "POST"
+            || !\bbsengine6\util\csrfCheckRequest())) {
+        http_response_code(403);
+        \bbsengine6\page\error("Request could not be verified.", 403);
+        return false;
+    }
+
     $res = \bbsengine6\handleform($form, "login_validate", "follow the white rabbit...");
     if ($res === true)
     {
@@ -149,9 +168,8 @@ function login_run(array $args = []): bool
     $renderer = \bbsengine6\getquickformrenderer();
     $form->render($renderer);
 
-    $options = [];
-    $res = \bbsengine6\displayform($renderer, "knock, knock, neo...", $options);
-    return $res;
+    \bbsengine6\displayform($renderer, "knock, knock, neo...");
+    return false;
 }
 
 $result = login_run();

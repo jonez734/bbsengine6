@@ -85,6 +85,22 @@ run_test_pw("hash_password rejects empty plaintext", function() {
     }
 });
 
+run_test_pw("bcrypt rejects plaintext over the 72-byte input limit", function() {
+    try {
+        \bbsengine6\password\hash_password(str_repeat("x", 73));
+    } catch (\InvalidArgumentException $e) {
+        return;
+    }
+    throw new \Exception("hash_password accepted plaintext over 72 bytes");
+});
+
+run_test_pw("verify_password rejects bcrypt input over the 72-byte limit", function() {
+    $stored = \bbsengine6\password\hash_password(str_repeat("x", 72));
+    if (\bbsengine6\password\verify_password(str_repeat("x", 73), $stored)) {
+        throw new \Exception("verify_password accepted overlong bcrypt input");
+    }
+});
+
 run_test_pw("verify_password round-trips matching plaintext", function() {
     $h = \bbsengine6\password\hash_password("correct-horse-battery-staple");
     if (!\bbsengine6\password\verify_password("correct-horse-battery-staple", $h)) {

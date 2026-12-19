@@ -183,8 +183,13 @@ SQL;
     {
 //      logentry("uniqueusernamecallback.0");
 
-      $value = trim($value);
-      $value = strip_tags($value);
+      if (!is_string($value)) {
+        return false;
+      }
+      $value = trim(strip_tags($value));
+      if (preg_match('/\A[a-zA-Z0-9_]{1,32}\z/', $value) !== 1) {
+        return false;
+      }
 
       $dbh = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
 
@@ -199,10 +204,15 @@ SQL;
     // @since 20240925
     function refcodevalid($value)
     {
-      $value = trim($value);
-      $value = strip_tags($value);
+      if ($value === null) {
+        return true;
+      }
+      if (!is_string($value)) {
+        return false;
+      }
+      $value = trim(strip_tags($value));
 
-      if ($value === null || $value == "")
+      if ($value === "")
       {
         \bbsengine6\util\logentry("refcodevalid.100: no need to check ".var_export($value, true));
         return true;
@@ -224,21 +234,24 @@ SQL;
       return false;
     }
 
-    function buildfieldset($form)
+    function buildfieldset(object $form): void
     {
-      $fieldset = $form->addFieldset("member");
+      $fieldset = $form->addElement("fieldset");
       $fieldset->setLabel("account");
 
-      $moniker = $fieldset->addText("moniker");
+      $moniker = $fieldset->addElement("text", "moniker");
       $moniker->setLabel("moniker");
       $moniker->addRule("required", "'moniker' is a required field");
+      $moniker->addRule("regex", "Moniker must use letters, numbers, or underscores", '/\A[a-zA-Z0-9_]{1,32}\z/');
       $moniker->addRule("callback", "Moniker is currently in use", "bbsengine6\\member\\lib\\uniquemonikercallback");
 
-      $email = $fieldset->addText("email");
+      $email = $fieldset->addElement("text", "email");
       $email->setLabel("e-mail address (must be valid for account verification)");
       $email->addRule("required", "'E-Mail address' is a required field.");
+      $email->addRule("email", "Enter a valid e-mail address");
+      $email->addRule("maxlength", "E-mail address must be 255 characters or fewer", 255);
 
-      $refcode = $fieldset->addText("refcode");
+      $refcode = $fieldset->addElement("text", "refcode");
       $refcode->setLabel("refcode (optional)");
       $refcode->addRule("callback", "refcode invalid", "bbsengine6\\member\\lib\\refcodevalid");
       
@@ -248,11 +261,10 @@ SQL;
 */      
       if (checkflag("sysop") === true)
       {
-        $credits = $fieldset->addText("credits", ["id" => "credits"]);
+        $credits = $fieldset->addElement("text", "credits", ["id" => "credits"]);
         $credits->setLabel("credits");
         $credits->addRule("regex", "'Credits' must be an integer", '/^[0-9]+$/');
       }
-      return;
     }
     
     function update($pdo, $memberid, $member)
@@ -272,7 +284,7 @@ SQL;
      * rewritten with a fresh bcrypt hash (matches Python's
      * audit_password_hash + opportunistic-rehash pattern).
      *
-     * @since 20240825 copied from bbsengine4
+      * @since 20240825 added to the bbsengine6 member API
      * @since 20260823 rewrote to use local PHP password_verify (no
      *                crypt() round-trip), with legacy-hash rehash.
      * @param string $password Plaintext password from the form.
@@ -357,7 +369,7 @@ SQL;
      * new password hashes, cost factor and prefix in lock-step with
      * PG gen_salt('bf')). One UPDATE statement.
      *
-     * @since 20240825 copied from bbsengine4
+      * @since 20240825 added to the bbsengine6 member API
      * @since 20260823 rewrote to use local PHP password_hash (no
      *                gen_salt('bf') round-trip).
      * @param string $moniker   Moniker whose password is being set.
@@ -392,18 +404,24 @@ SQL;
     function updatelastlogin($moniker)
     {
       $lastloginfrom = \bbsengine6\util\getremoteaddr();
-
-      \bbsengine6\util\actionlog("login", null, $moniker);
-/*
-      $sql = "update engine.__member set lastlogin=:lastlogin, lastloginfrom=:lastloginfrom where moniker=:moniker";
-      $dat = ["lastlogin" => "now()", "lastloginfrom" => $lastloginfrom, "moniker" => $moniker];
-      $dbh = \bbsengine6\database\connect(getDSN());
-      $stmt = $dbh->prepare($sql);
-      $stmt->execute($dat);
-
-      \bbsengine6\util\logentry("lastlogin for {$moniker} from {$lastloginfrom} updated");
-*/
-      return true;
+      if (!is_string($moniker) || $moniker === "") {
+        return false;
+      }
+      try {
+        $pdo = \bbsengine6\database\connect(getDSN());
+        $stmt = $pdo->prepare(
+          "UPDATE engine.__member SET lastlogin = now(), lastloginfrom = :remoteaddr WHERE moniker = :moniker"
+        );
+        $stmt->execute([":remoteaddr" => $lastloginfrom, ":moniker" => $moniker]);
+        if ($stmt->rowCount() !== 1) {
+          return false;
+        }
+        \bbsengine6\util\actionlog("login", null, $moniker);
+        return true;
+      } catch (\Throwable $e) {
+        \bbsengine6\util\logentry("libmember.updatelastlogin: database update failed");
+        return false;
+      }
     }
 
     function getbymoniker($moniker)
@@ -419,16 +437,37 @@ SQL;
       return $res;
     }
     
-    function setflag($name, $value, $memberid=0)
+    function setflag($name, $value, $moniker=null)
     {
-      if ($memberid == 0)
-      {
-        $memberid = getcurrentid();
+      if (!is_string($name) || preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $name) !== 1) {
+        return false;
       }
-      $dbh = \bbsengine6\database\connect(getDSN());
-      \bbsengine6\database\query($dbh, 'DELETE FROM $engine.map_member_flag WHERE memberid = :memberid AND name = :name', [":name" => $name, ":memberid" => $memberid]);
-
-      \bbsengine6\database\query($dbh, 'INSERT INTO $engine.map_member_flag(name, value, memberid) VALUES (:name, :value, :memberid)', [":name" => $name, ":value" => $value, ":memberid" => $memberid]);
+      if ($moniker === null) {
+        $moniker = getcurrentmoniker();
+      }
+      if (!is_string($moniker) || $moniker === "") {
+        return false;
+      }
+      if ($value === true || $value === 1 || $value === "1" || $value === "t" || $value === "true") {
+        $value = true;
+      } elseif ($value === false || $value === 0 || $value === "0" || $value === "f" || $value === "false") {
+        $value = false;
+      } else {
+        return false;
+      }
+      try {
+        $pdo = \bbsengine6\database\connect(getDSN());
+        $stmt = $pdo->prepare(
+          "INSERT INTO engine.map_member_flag (name, moniker, value) " .
+          "VALUES (:name, :moniker, :value) " .
+          "ON CONFLICT (moniker, name) DO UPDATE SET value = EXCLUDED.value"
+        );
+        $stmt->execute([":name" => $name, ":moniker" => $moniker, ":value" => $value]);
+        return true;
+      } catch (\Throwable $e) {
+        \bbsengine6\util\logentry("libmember.setflag: database update failed");
+        return false;
+      }
     }
     
 }

@@ -7,9 +7,9 @@
 <ul>
 {foreach from=$years item=year}
 {if $year.count == 1}
-<li><a href="{$smarty.const.ARCHIVEURL}{$year.year}/">{$year.year}</a> - {$year.count} release</li>
+<li><a href="/php/archive.php?year={$year.year}">{$year.year}</a> - {$year.count} release</li>
 {else}
-<li><a href="{$smarty.const.ARCHIVEURL}{$year.year}/">{$year.year}</a> - {$year.count} releases</li>
+<li><a href="/php/archive.php?year={$year.year}">{$year.year}</a> - {$year.count} releases</li>
 {/if}
 {/foreach}
 </ul>

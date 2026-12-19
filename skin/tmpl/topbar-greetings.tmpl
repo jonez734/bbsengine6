@@ -1,6 +1,6 @@
 <div class="start greetings" data-req="topbar.greetings" data-sel=".greetings">
-{if $currentmemberid > 0}
- <div class="inner">greetings, {$currentmoniker|escape} <a href="{$ENGINEURL}member-edit-{$currentmember.id}" title="edit user"><span class="fa fa-user-edit" aria-hidden="true"></span></a></div>
+{if $currentmoniker !== null && $currentmoniker !== ""}
+ <div class="inner">greetings, {$currentmoniker|escape:'html'} {if isset($currentmember.id)}<a href="{$ENGINEURL}member-edit-{$currentmember.id}" title="edit user"><span class="fa fa-user-edit" aria-hidden="true"></span></a>{/if}</div>
 {else}
  <div class="inner">greetings</div>
 {/if}

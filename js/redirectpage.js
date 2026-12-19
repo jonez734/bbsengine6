@@ -12,8 +12,8 @@ $(document).ready(function() {
     return;
   }
 
-  let counterval = parseInt(counterspan.html(), 10);
-  if (isNaN(counterval)) {
+  let counterval = parseInt(counterspan.text(), 10);
+  if (!Number.isFinite(counterval) || counterval < 0 || counterval > 3600) {
     counterval = 0;
   }
 
@@ -21,8 +21,8 @@ $(document).ready(function() {
 
   function updatecounter() {
     const noun = (counterval === 1) ? "second" : "seconds";
-    counterspan.html(counterval);
-    nounspan.html(noun);
+    counterspan.text(counterval);
+    nounspan.text(noun);
 
     if (counterval === 0) {
       clearInterval(redirectpagecountdownid);

@@ -10,7 +10,7 @@ require_once("config.php");
 
 /**
  * Smarty plugin to take a timstamp expressed in UNIX epoch and return a string that formats it in a consistent way.
- * @package bbsengine4
+ * @package bbsengine6
  */
 
 

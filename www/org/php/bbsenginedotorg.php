@@ -1,6 +1,9 @@
 <?php
 
 require_once("/srv/www/bbsengine6/php/bootstrap.php");
+require_once("database.php");
+require_once("libmember.php");
+require_once("engine.php");
 
 /**
  * @since 20110621
@@ -19,28 +22,22 @@ function buildpath($path)
  */
 function categoryexists($path)
 {
-  if ($path == "top")
-  {
-    return True;
-  }
-
-  $dbh = dbconnect(SYSTEMDSN);
-  if (PEAR::isError($dbh))
-  {
-    logentry("categoryexists.10: " . $dbh->toString());
-    return PEAR::raiseError($dbh);
+  if (!is_string($path) || strlen($path) > 512) {
+    return false;
   }
   $path = trim($path);
-  $sql = "select 1 from category where path=?";
-  $dat = array($path);
-  $res = $dbh->getOne($sql, null, $dat);
-  if ($res === null)
-  {
-    logentry("categoryexists.20: ".var_export($path, true). " does not exist.");
-    return False;
+  if ($path === "top") {
+    return true;
   }
-  logentry("categoryexists.25: ".var_export($path, true)." exists.");
-  return True;
+  try {
+    $pdo = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
+    $stmt = $pdo->prepare("SELECT 1 FROM category WHERE path = :path");
+    $stmt->execute([":path" => $path]);
+    return $stmt->fetchColumn() !== false;
+  } catch (\Throwable $e) {
+    \bbsengine6\util\logentry("categoryexists: database lookup failed");
+    return false;
+  }
 }
 
 /**
@@ -48,17 +45,19 @@ function categoryexists($path)
  */
 function getcategorywithpath($path)
 {
-  $path = buildpath($path);
-  $sql = "select * from category where path=?";
-  $dat = array($path);
-  $dbh = dbconnect(SYSTEMDSN);
-  $res = $dbh->getRow($sql, null, $dat);
-  if (PEAR::isError($res))
-  {
-    logentry("getcategorywithpath.10: " . $res->toString());
-    return PEAR::raiseError($res);
+  if (!is_string($path) || strlen($path) > 512) {
+    return false;
   }
-  return $res;
+  $path = str_replace("-", "_", trim($path));
+  try {
+    $pdo = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
+    $stmt = $pdo->prepare("SELECT * FROM category WHERE path = :path");
+    $stmt->execute([":path" => $path]);
+    return $stmt->fetch(\PDO::FETCH_ASSOC) ?: false;
+  } catch (\Throwable $e) {
+    \bbsengine6\util\logentry("getcategorywithpath: database lookup failed");
+    return false;
+  }
 }
 
 /**
@@ -83,13 +82,26 @@ function buildname($name)
 */
 function buildprofilefieldset(&$form)
 {
-    $form->addElement("header", "profilefieldset", "Account information");
-    $form->addElement("text", "emailaddress", "E-Mail address");
-    $form->addRule("emailaddress", "E-mail address is a required field", "required");
-    $form->addElement("password", "password", "Password");
-    $form->addRule("password", "'Password' is a required field", "required");
-    $form->addElement("text", "fullname", "Full Name");
-    return;
+    $fieldset = $form->addElement("fieldset");
+    $fieldset->setLabel("Account information");
+    $email = $fieldset->addElement("text", "emailaddress");
+    $email->setLabel("E-Mail address");
+    $email->addRule("required", "E-mail address is a required field");
+    $email->addRule("email", "Enter a valid e-mail address");
+    $password = $fieldset->addElement("password", "password");
+    $password->setLabel("Password");
+    $password->addRule("required", "Password is a required field");
+    $fieldset->addElement("text", "fullname")->setLabel("Full Name");
+}
+
+function buildname($name): string
+{
+  if (!is_string($name)) {
+    return "";
+  }
+  $name = strtolower(trim($name));
+  $name = preg_replace('/[^a-z0-9]+/', '-', $name) ?? "";
+  return trim($name, "-");
 }
 
 /**
@@ -148,116 +160,92 @@ function insertpost($post)
  */
 function getpost($id)
 {
-  $dbh = dbconnect(SYSTEMDSN);
-  if (PEAR::isError($dbh))
-  {
-    logentry("getpost.2: " . $dbh->toString());
-    return PEAR::raiseError($dbh);
+  if (!is_int($id) || $id < 1) {
+    return false;
   }
-  $sql = "select * from post where id=?";
-  $dat = array($id);
-  $res = $dbh->getRow($sql, null, $dat, array("integer"));
-  if (PEAR::isError($res))
-  {
-    logentry("getpost.4: " . $res->toString());
-    return PEAR::raiseError($res);
+  try {
+    $pdo = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
+    $stmt = $pdo->prepare("SELECT * FROM post WHERE id = :id");
+    $stmt->execute([":id" => $id]);
+    $post = $stmt->fetch(\PDO::FETCH_ASSOC);
+    if ($post === false) {
+      return false;
+    }
+    $post["membersonly"] = \bbsengine6\util\toboolean($post["membersonly"] ?? false);
+    return $post;
+  } catch (\Throwable $e) {
+    \bbsengine6\util\logentry("getpost: database lookup failed");
+    return false;
   }
-  if ($res === null)
-  {
-    logentry("getpost.6: query returned null");
+}
+
+/** Resolve the authenticated bbsengine6 account to the legacy org member row. */
+function getcurrentorgmemberid(): ?int
+{
+  $moniker = \bbsengine6\member\lib\getcurrentmoniker();
+  if (!is_string($moniker) || $moniker === "") {
     return null;
   }
-  $post = $res;
-  if ($post["membersonly"] == "f") 
-  {
-    $post["membersonly"] = False;
+  try {
+    $pdo = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
+    $stmt = $pdo->prepare(
+      "SELECT legacy.id FROM member AS legacy " .
+      "JOIN engine.member AS current_member " .
+      "ON lower(btrim(current_member.email)) = lower(btrim(legacy.emailaddress)) " .
+      "WHERE current_member.moniker = :moniker ORDER BY legacy.id LIMIT 2"
+    );
+    $stmt->execute([":moniker" => $moniker]);
+    $rows = $stmt->fetchAll(\PDO::FETCH_COLUMN);
+    if (count($rows) !== 1 || !is_numeric($rows[0])) {
+      return null;
+    }
+    return (int)$rows[0];
+  } catch (\Throwable $e) {
+    \bbsengine6\util\logentry("getcurrentorgmemberid: account mapping lookup failed");
+    return null;
   }
-  else
-  {
-    $post["membersonly"] = True;
-  }
-  return $post;
 }
 
 function accesspost($op, $post=null, $uid=null)
 {
-  if ($uid === null)
-  {
-    $uid = getcurrentmemberid();
+  if (!in_array($op, ["add", "view", "edit", "delete"], true)) {
+    return false;
   }
-
-  logentry("access_post.10: op=".var_export($op, true)." post=".var_export($post, true)." uid=".var_export($uid, true));
-
-  switch ($op)
-  {
-    case "add":
-      if (flag("ADMIN"))
-      {
-        return True;
-      }
-      return False;
-    
-    case "view":
-      if (flag("ADMIN"))
-      {
-        return True;
-      }
-
-      if ($post["membersonly"] == False)
-      {
-        return True;
-      }
-
-      if (flag("MEMBER", $uid) == True)
-      {
-        return True;
-      }
-
-      return False;
-
-    case "edit":
-      if (flag("ADMIN", $uid))
-      {
-        return True;
-      }
-      return False;
-
-    case "delete":
-      if (flag("ADMIN", $uid))
-      {
-        return True;
-      }
-      return False;
-    default:
-      logentry("access_post.20: unknown operation ".var_export($op, true)." requested. uid=".var_export($uid, true));
-      return PEAR::raiseError("Bad Input (code: post.20)");
+  $currentId = \bbsengine6\member\lib\getcurrentid();
+  if ($uid !== null && (string)$uid !== (string)$currentId) {
+    return false;
   }
-  return False;
+  $admin = \bbsengine6\member\lib\checkflag("SYSOP")
+        || \bbsengine6\member\lib\checkflag("ADMIN");
+  if (in_array($op, ["add", "edit", "delete"], true)) {
+    return $admin === true;
+  }
+  if (!is_array($post)) {
+    return false;
+  }
+  if (!\bbsengine6\util\toboolean($post["approved"] ?? false) && $admin !== true) {
+    return false;
+  }
+  if (!\bbsengine6\util\toboolean($post["membersonly"] ?? false)) {
+    return true;
+  }
+  return $admin === true || \bbsengine6\member\lib\checkflag("MEMBER") === true;
 }
 
 function accessfile($op, $file=null, $uid=null)
 {
-  logentry("accessfile.10: op=".var_export($op, true)." file=".var_export($file, true));
-  switch ($op)
-  {
-    case "download":
-    {
-      if ($file["hidden"] == "t" && flag("ADMIN", $uid) === False)
-      {
-        return False;
-      }
-      if ($file["hidden"] == "f" && strpos($file["filepath"], "bbsengine/") === 0)
-      {
-        return True;
-      }
-      if ($file["hidden"] == "f" && strpos($file["filepath"], "bbsengine3/") === 0)
-      {
-        return True;
-      }
-      return False;
-    }
+  if ($op !== "download" || !is_array($file) || !is_string($file["filepath"] ?? null)) {
+    return false;
   }
-  return False;
+  $admin = \bbsengine6\member\lib\checkflag("SYSOP")
+        || \bbsengine6\member\lib\checkflag("ADMIN");
+  $hidden = \bbsengine6\util\toboolean($file["hidden"] ?? false);
+  if ($hidden) {
+    return $admin === true;
+  }
+  return str_starts_with($file["filepath"], "bbsengine/")
+      || str_starts_with($file["filepath"], "bbsengine3/")
+      || str_starts_with($file["filepath"], "bbsengine6/");
 }
 
 /** 

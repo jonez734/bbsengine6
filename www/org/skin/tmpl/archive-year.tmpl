@@ -8,9 +8,9 @@
 <ul>
 {foreach from=$months item=month}
 {if $month.count == 1}
-<li><a href="{$smarty.const.ARCHIVEURL}{$year}/{$month.month|string_format:"%02d"}/">{$month.monthname}</a> - {$month.count} release</li>
+<li><a href="/php/archive.php?year={$year}&amp;month={$month.month|string_format:"%02d"}">{$month.monthname}</a> - {$month.count} release</li>
 {else}
-<li><a href="{$smarty.const.ARCHIVEURL}{$year}/{$month.month|string_format:"%02d"}/">{$month.monthname}</a> - {$month.count} releases</li>
+<li><a href="/php/archive.php?year={$year}&amp;month={$month.month|string_format:"%02d"}">{$month.monthname}</a> - {$month.count} releases</li>
 {/if}
 {/foreach}
 </ul>

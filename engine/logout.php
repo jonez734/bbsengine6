@@ -37,13 +37,12 @@ function logout_run(array $args = []): void
     }
 
     $moniker = $_SESSION["currentmoniker"] ?? null;
-    $memberid = $_SESSION["currentmemberid"] ?? null;
 
     logentry("logout: OK for moniker " . var_export($moniker, true));
 
-    if ($memberid !== null)
+    if (is_string($moniker) && $moniker !== "")
     {
-        memberlib\setflag("AUTHENTICATED", 0, $memberid);
+        memberlib\setflag("AUTHENTICATED", false, $moniker);
     }
 
     \bbsengine6\util\actionlog(action: "logout");

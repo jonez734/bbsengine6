@@ -1,11 +1,8 @@
 <?php
 
-require_once("/srv/www/bbsengine6/php/bootstrap.php");
-
-require_once("config.php");
-require_once("bbsenginedotorg.php");
-require_once("bbsengine4.php");
-
-print "OK";
+header("Content-Type: text/plain; charset=UTF-8");
+header("X-Content-Type-Options: nosniff");
+header("Cache-Control: no-store");
+echo "OK";
 
 ?>

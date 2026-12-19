@@ -1,7 +1,7 @@
 <?php
 /**
  * Smarty plugin
- * @package bbsengine4
+ * @package bbsengine6
  * @subpackage plugins
  * Smarty summarize modifier plugin
  * 

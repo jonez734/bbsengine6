@@ -2,7 +2,7 @@
 
 /**
  * Smarty plugin
- * @package bbsengine4
+ * @package bbsengine6
  * @subpackage plugins
  */
 

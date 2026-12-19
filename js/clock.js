@@ -11,7 +11,7 @@ $(document).ready(function() {
   /** @type {boolean} - Colon visibility state */
   let colonVisible = true;
 
-  const be = bbsengine();
+  const be = typeof bbsengine === "function" ? bbsengine() : null;
   if (!be) {
     console.error("clock.100: bbsengine() returned null");
     return;
@@ -43,8 +43,8 @@ $(document).ready(function() {
       colonVisible = !colonVisible;
     }
 
-    $clock.find(".currenthours").html(currentHours);
-    $clock.find(".currentminutes").html(currentMinutes);
-    $clock.find(".meridian").html(meridian);
+    $clock.find(".currenthours").text(currentHours);
+    $clock.find(".currentminutes").text(currentMinutes);
+    $clock.find(".meridian").text(meridian);
   }
 });

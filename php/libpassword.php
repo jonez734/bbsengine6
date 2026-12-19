@@ -40,12 +40,16 @@ if (!defined("BBSENGINE_BCRYPT_COST")) {
 
 const BCRYPT_PREFIX_REGEX = '#^\$2[abxy]\$#';
 const BCRYPT_HASH_LENGTH  = 60;
+const BCRYPT_MAX_BYTES    = 72;
 const LEGACY_MD5_PREFIX_REGEX = '#^\$1\$#';
 
 function hash_password(string $plaintext): string
 {
     if ($plaintext === "") {
         throw new \InvalidArgumentException("Plaintext must be non-empty");
+    }
+    if (strlen($plaintext) > BCRYPT_MAX_BYTES) {
+        throw new \InvalidArgumentException("Plaintext exceeds bcrypt's 72-byte limit");
     }
     $hash = \password_hash(
         $plaintext,
@@ -61,6 +65,9 @@ function hash_password(string $plaintext): string
 function verify_password(string $plaintext, string $stored): bool
 {
     if ($plaintext === "" || $stored === "") {
+        return false;
+    }
+    if (preg_match(BCRYPT_PREFIX_REGEX, $stored) === 1 && strlen($plaintext) > BCRYPT_MAX_BYTES) {
         return false;
     }
     try {

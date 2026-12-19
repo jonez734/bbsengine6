@@ -1,101 +1,50 @@
 <?php
 
 require_once("/srv/www/bbsengine6/php/bootstrap.php");
-
 require_once("config.php");
-require_once("bbsengine4.php");
+require_once("engine.php");
+require_once("session.php");
+require_once("libmember.php");
 
-require_once("HTML/QuickForm2/Rule/Callback.php");
-require_once("HTML/QuickForm2/Rule/Required.php");
-
-startsession();
-
-function testformsuccess($values)
-{
-  $bodycontent = array();
-  $bodycontent[] = "<pre>".var_export($values, True)."</pre>";
-  
-/*
-  logentry("testformsuccess.100: display permission denied page");
-  displayredirectpage("testing", null, 0);
-  return True;
-*/
-  $page = getpage("foo");
-  $page->addBodyContent($bodycontent);
-  $res = displaypage($page);
-  
-//  $res = displaypage($page);
-/*
-  $pageprotocol = getpageprotocol();
-  if ($pageprotocol === "enhanced")
-  {
-    $bodycontent = $page->getBodyContent();
-    $page = array();
-    $page["body"] = $bodycontent;
-    print encodejson(array("page" => $page));
-//    return PEAR::raiseError("bogus");
-    return True;
-  }
-  elseif ($pageprotocol === "standard")
-  {
-    print "standard protocol not handled yet";
-  }
-*/
-  return True;
+\bbsengine6\session\start();
+if (\bbsengine6\member\lib\checkflag("SYSOP") !== true) {
+    http_response_code(404);
+    echo "Not found";
+    exit;
 }
 
-$form = getquickform("test-form");
+function org_testform_submitted(array $values): bool
+{
+    $data = [
+        "textinput" => is_string($values["textinput"] ?? null) ? $values["textinput"] : "",
+        "textarea" => is_string($values["anothertest"] ?? null) ? $values["anothertest"] : "",
+    ];
+    \bbsengine6\displaypage($data, "testform-result.tmpl");
+    return true;
+}
 
-$defaults = array();
-$defaults["textinput"] = "http://example.com/";
-
-$form->addDataSource(new HTML_QuickForm2_DataSource_Array($defaults));
-
-$const = array();
-$const["mode"] = "test";
-$const["memberid"] = getcurrentmemberid();
-
-$form->addDataSource(new HTML_QuickForm2_DataSource_Array($const));
-
-$fieldset = $form->addFieldset("testing")->setLabel("Test Form!");
-
-$textinput = $fieldset->addElement("text", "textinput");
-$textinput->setLabel("Text Input");
-$textinput->addRule("required", "'Text Input' is a required field.");
-// $textinput->addRule("callback", "URL exists", "uniqueurl");
-
+$form = \bbsengine6\getquickform("org-test-form", "post", ["action" => "/php/testform.php"]);
+$fieldset = $form->addElement("fieldset");
+$fieldset->setLabel("Test Form");
+$text = $fieldset->addElement("text", "textinput");
+$text->setLabel("Text Input");
+$text->setValue("https://example.com/");
+$text->addRule("required", "Text input is required");
 $textarea = $fieldset->addElement("textarea", "anothertest");
-$textarea->setLabel("text area");
+$textarea->setLabel("Text Area");
+$actions = $form->addFieldset("actions");
+$actions->addElement("submit", "submit", ["value" => "Test"]);
 
-$group = $fieldset->addElement("group", "radiogroup");
-$group->setSeparator("&nbsp;");
-$group->addElement("radio", "radiotest", array("value" => 1), array("content" => "one fish"));
-$group->addElement("radio", "radiotest", array("value" => 2), array("content" => "two fish"));
-
-$group = $fieldset->addElement("group", "checkboxgroup");
-$group->setSeparator("&nbsp;");
-$group->addElement("checkbox", "checkboxtest", array("value" => 1), array("content" => "red fish"));
-$group->addElement("checkbox", "checkboxtest", array("value" => 2), array("content" => "blue fish"));
-
-$fieldset->addElement("submit", "tryitout", array("value" => "test"));
-
-$res = handleform($form, "testformsuccess", "page title here");
-if ($res === True)
-{
-  logentry("testform.200: processform() returned true");
-  exit;
-//  displayredirectpage("OK -- form tested", "/", 5);
+$result = \bbsengine6\handleform($form, "org_testform_submitted");
+if ($result === true) {
+    exit;
 }
-elseif (PEAR::isError($res))
-{
-  logentry("testform.100: " . $res->toString());
-  displayerrorpage($res->getMessage());
-  exit;
+if ($result instanceof \PEAR) {
+    http_response_code(400);
 }
 
-$renderer = getquickformrenderer();
+$renderer = \bbsengine6\getquickformrenderer();
 $form->render($renderer);
-$res = displayform($renderer, "title here");
-exit;
+\bbsengine6\displayform($renderer, "Test Form");
 
 ?>

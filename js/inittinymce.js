@@ -1,6 +1,6 @@
 'use strict';
 
-const be = bbsengine();
+const be = typeof bbsengine === 'function' ? bbsengine() : null;
 if (be) {
   be.logentry("calling tinymce.init");
 }

@@ -142,10 +142,35 @@ namespace bbsengine6\menu {
  */
 function buildchoices($choices=[])
 {
-    if (function_exists('\bbsengine6\menu\hook_buildchoices')) {
-        return \bbsengine6\menu\hook_buildchoices($choices);
+    if (!is_array($choices)) {
+        $choices = [];
     }
-    return $choices;
+    if (function_exists('\bbsengine6\menu\hook_buildchoices')) {
+        $choices = \bbsengine6\menu\hook_buildchoices($choices);
+    }
+    if (!is_array($choices)) {
+        return [];
+    }
+
+    $safeChoices = [];
+    foreach ($choices as $choice) {
+        if (!is_array($choice)
+            || !is_string($choice['name'] ?? null)
+            || preg_match('/\A[a-zA-Z0-9_.-]{1,80}\z/', $choice['name']) !== 1
+            || !is_string($choice['title'] ?? null)
+            || strlen($choice['title']) > 256
+            || !\bbsengine6\util\safeMenuUrl($choice['url'] ?? null)) {
+            continue;
+        }
+
+        if (isset($choice['class'])
+            && (!is_string($choice['class'])
+                || preg_match('/\A[a-zA-Z0-9 _-]{0,128}\z/', $choice['class']) !== 1)) {
+            $choice['class'] = '';
+        }
+        $safeChoices[] = $choice;
+    }
+    return $safeChoices;
 }
 
 // @since 2026-09-24 — zoid6 hook shim. bbsengine6 source code calls

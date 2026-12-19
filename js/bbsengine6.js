@@ -6,18 +6,18 @@ var bbsengine = (function() {
   /** @type {Object|null} */
   let instance = null;
   
-  /** @type {Array} */
-  let intervals = [];
-
   /** @type {RegExp} - Whitelist of valid request types */
   const VALID_REQUESTS = /^(currentmember\.moniker|currentmember\.id|config\.topbarupdateinterval|config\.getengineurl|join|topbar\.credits|topbar\.loginlogout|topbar\.greetings|nav)$/;
 
   /** @type {number} - Minimum interval in milliseconds */
   const MIN_INTERVAL_MS = 100;
+  const MAX_INTERVAL_MS = 60 * 60 * 1000;
 
   return function() {
     if (!instance) {
       instance = {
+        intervals: [],
+        pendingTopbarUpdates: new Set(),
         /**
          * @description Log message to console if available
          * @param {string} message 
@@ -36,7 +36,7 @@ var bbsengine = (function() {
          * @throws {Error} If request type is invalid or AJAX fails
          */
         bedreq: async function(req, justcrc = false) {
-          if (!VALID_REQUESTS.test(req)) {
+          if (typeof req !== "string" || !VALID_REQUESTS.test(req)) {
             const error = new Error("Invalid request type: " + req);
             console.error(error.message);
             throw error;
@@ -46,33 +46,27 @@ var bbsengine = (function() {
 
           try {
             return new Promise((resolve, reject) => {
-              const csrfToken = this.getCsrfToken();
               let url = ENGINEURL + "bed?req=" + encodeURIComponent(req);
               if (justcrc === true) {
                 url += "&justcrc";
               }
-              url += "&callback=?";
-
               const ajaxOptions = {
                 type: "GET",
-                dataType: "jsonp",
+                dataType: "json",
+                timeout: 10000,
                 url: url,
                 error: (xhr, textStatus, errorThrown) => {
-                  console.error("bed error: textStatus=" + JSON.stringify(textStatus) + " errorThrown=" + JSON.stringify(errorThrown));
+                  console.error("bed request failed: " + String(textStatus));
                   reject(new Error("Bed request failed: " + textStatus));
                 },
                 success: (data) => {
-                  this.logentry("bedreq.200: data=" + JSON.stringify(data));
+                  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+                    reject(new Error("Bed returned an invalid response"));
+                    return;
+                  }
                   resolve(data);
                 },
               };
-
-              if (csrfToken) {
-                ajaxOptions.beforeSend = function(xhr) {
-                  xhr.setRequestHeader("X-CSRF-Token", csrfToken);
-                };
-              }
-
               $.ajax(ajaxOptions);
             });
           } catch (error) {
@@ -93,7 +87,7 @@ var bbsengine = (function() {
           const req = "currentmember.moniker";
           try {
             const data = await this.bedreq(req);
-            return data[req];
+            return typeof data[req] === "string" ? data[req] : "";
           } catch (error) {
             console.error("error fetching " + req + ":", error.message);
             throw error;
@@ -108,8 +102,7 @@ var bbsengine = (function() {
           const req = "currentmember.id";
           try {
             const data = await this.bedreq(req);
-            this.logentry("getcurrentid.100: data=" + JSON.stringify(data));
-            return data[req];
+            return data[req] ?? null;
           } catch (error) {
             console.error("error fetching " + req + ":", error.message);
             throw error;
@@ -124,7 +117,8 @@ var bbsengine = (function() {
           const req = "config.topbarupdateinterval";
           try {
             const data = await this.bedreq(req);
-            return data[req];
+            const interval = data[req];
+            return Number.isFinite(interval) ? interval : null;
           } catch (error) {
             console.error("error fetching " + req + ":", error.message);
             throw error;
@@ -139,7 +133,7 @@ var bbsengine = (function() {
           const req = "config.getengineurl";
           try {
             const data = await this.bedreq(req);
-            return data[req];
+            return typeof data[req] === "string" ? data[req] : "";
           } catch (error) {
             console.error("error fetching " + req + ":", error.message);
             throw error;
@@ -153,16 +147,17 @@ var bbsengine = (function() {
          * @param {Function} func - Callback function
          */
         addinterval: function(interval, note, func) {
-          if (interval === null || interval < MIN_INTERVAL_MS) {
+          if (!Number.isFinite(interval)
+              || interval < MIN_INTERVAL_MS
+              || interval > MAX_INTERVAL_MS
+              || typeof func !== "function") {
             this.logentry("addinterval.100: " + note + ": invalid interval " + interval);
-            return;
+            return false;
           }
           let id = setInterval(func, interval);
-          if (!Array.isArray(this.intervals)) {
-            this.intervals = [];
-          }
           this.intervals.push([id, interval, func, note]);
           this.logentry("addinterval.110: id=" + id + " interval=" + interval + " note=" + note);
+          return id;
         },
 
         /**
@@ -197,66 +192,56 @@ var bbsengine = (function() {
          * @param {string} [css=""] - jQuery selector suffix
          */
         updatetopbaritem: async function(req, css = "") {
-          const selector = $("#topbar " + css);
-          if (!selector || selector.length === 0) {
-            this.logentry("updatetopbaritem.100: selector not found for css=" + css);
-            return;
+          let pendingKey = null;
+          try {
+            if (typeof req !== "string" || !VALID_REQUESTS.test(req)
+                || typeof css !== "string"
+                || !/^[A-Za-z0-9_.# -]{1,160}$/.test(css)) {
+              throw new Error("Invalid topbar update request");
+            }
+            if (this.pendingTopbarUpdates.has(req)) {
+              return;
+            }
+            this.pendingTopbarUpdates.add(req);
+            pendingKey = req;
+
+            const selector = $("#topbar " + css);
+            if (selector.length === 0) {
+              this.logentry("updatetopbaritem.100: selector not found");
+              return;
+            }
+
+            const original = selector.clone().wrap("<div>").parent().html();
+            if (typeof original !== "string") {
+              return;
+            }
+
+            const checksum = await this.bedreq(req, true);
+            if (typeof checksum.checksum !== "string" || this.checksum(original) === checksum.checksum) {
+              return;
+            }
+
+            const response = await this.bedreq(req);
+            if (typeof response.fragment !== "string") {
+              throw new Error("Bed response did not contain a fragment");
+            }
+
+            // Same-origin fragment comes from the fixed bbsengine6 Smarty
+            // templates; dynamic template values are HTML-escaped there.
+            selector.fadeOut({
+              duration: 350,
+              complete: () => {
+                selector.replaceWith(response.fragment);
+                selector.fadeIn(550);
+              }
+            });
+          } catch (error) {
+            console.error("topbar update failed: " + String(error && error.message || error));
+          } finally {
+            if (pendingKey !== null) {
+              this.pendingTopbarUpdates.delete(pendingKey);
+            }
           }
-
-          const origfragment = selector.clone().wrap("<div>").parent().html();
-          if (origfragment === undefined) {
-            this.logentry("updatetopbaritem.110: origfragment is undefined");
-            return;
-          }
-          const origchecksum = this.checksum(origfragment);
-          const response = await this.bedreq(req, true);
-          if (response === undefined) {
-            this.logentry("updatetopbaritem.120: response to " + JSON.stringify(req) + " is undefined");
-            return;
-          }
-
-          if (response.checksum === undefined) {
-            this.logentry("updatetopbaritem.130: response.checksum undefined");
-            return;
-          }
-
-          this.logentry("updatetopbaritem.140: req=" + req + " origchecksum=" + origchecksum + " new=" + response.checksum);
-          if (origchecksum === response.checksum) {
-            this.logentry("updatetopbaritem.150: old and new match, skipping update");
-            return;
-          }
-
-          this.logentry("updatetopbaritem.160: updating " + req);
-          const csrfToken = this.getCsrfToken();
-          let ajaxUrl = ENGINEURL + "bed?req=" + encodeURIComponent(req) + "&callback=?";
-
-          const ajaxOptions = {
-            type: "GET",
-            dataType: "jsonp",
-            url: ajaxUrl,
-            error: (xhr, type, exception) => {
-              const err = "textStatus=" + JSON.stringify(xhr) + " type=" + type + " exception=" + JSON.stringify(exception);
-              this.logentry("updatetopbaritem.170: req for " + req + " failed: " + err);
-            },
-            success: (data) => {
-              selector.fadeOut({
-                duration: 350,
-                complete: () => {
-                  const cleanFragment = this.sanitize(data.fragment);
-                  selector.replaceWith(cleanFragment);
-                  selector.fadeIn(550);
-                }
-              });
-            },
-          };
-
-          if (csrfToken) {
-            ajaxOptions.beforeSend = function(xhr) {
-              xhr.setRequestHeader("X-CSRF-Token", csrfToken);
-            };
-          }
-
-          $.ajax(ajaxOptions);
         },
 
         /**
@@ -277,19 +262,27 @@ var bbsengine = (function() {
         },
 
         /**
-         * @description Sanitize HTML using DOMPurify, fallback to strip tags
+         * @description Sanitize HTML using DOMPurify, fallback to escaped text
          * @param {string} dirty - Raw HTML string
          * @returns {string} - Sanitized HTML
-         * @throws {Error} If DOMPurify unavailable and fallback fails
          */
         sanitize: function(dirty) {
+          if (typeof dirty !== "string") {
+            return "";
+          }
           if (typeof DOMPurify !== "undefined") {
             return DOMPurify.sanitize(dirty);
           }
           if (typeof console === "object") {
-            console.error("DOMPurify not loaded - falling back to stripTags");
+            console.error("DOMPurify not loaded - returning escaped text");
           }
-          return stripTags(dirty);
+          return dirty.replace(/[&<>"']/g, (character) => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#x27;",
+          })[character]);
         },
 
         /**
@@ -305,15 +298,3 @@ var bbsengine = (function() {
     return instance;
   };
 })();
-
-/**
- * @description Strip all HTML tags (fallback sanitization)
- * @param {string} str 
- * @returns {string}
- */
-function stripTags(str) {
-  if (typeof str !== "string") {
-    return "";
-  }
-  return str.replace(/<[^>]*>/g, "");
-}

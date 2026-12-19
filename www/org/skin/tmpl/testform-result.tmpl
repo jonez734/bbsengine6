@@ -1,0 +1,11 @@
+{extends file="page.tmpl"}
+{block name="title"}Form submitted{/block}
+{block name="content"}
+<div class="blurb">
+  <h1>Form submitted</h1>
+  <div class="body">
+    <p>Text input: {$data.textinput|escape:'html'}</p>
+    <p>Text area: {$data.textarea|escape:'html'}</p>
+  </div>
+</div>
+{/block}

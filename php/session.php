@@ -56,7 +56,7 @@ function start()
     "\\bbsengine6\\session\\garbagecollect",
     "\\session_create_id",
     "\\bbsengine6\\session\\validate",
-    "\\bbsengine6\\session\\updatelastactivity"); // , "\\bbsengine5\\_create_sid", "\\bbsengine6\\_validate_sid", "\\bbsengine6\\_update_timestamp");
+    "\\bbsengine6\\session\\updatelastactivity");
 
   ini_set("session.gc_probability", 10);
   ini_set("session.gc_divisor", 100);
@@ -96,7 +96,7 @@ function get($sessionid)
   $session = $stmt->fetch();
   if ($session === false)
   {
-    \bbsengine6\util\logentry("bbsengine5.getsession.160: get(".var_export($sessionid, true).") returned null");
+    \bbsengine6\util\logentry("bbsengine6.session.get.160: get(session=".\bbsengine6\util\sessionLogFingerprint($sessionid).") returned null");
     return null;
   }
 
@@ -135,7 +135,7 @@ function close()
  */
 function read($sessionid)
 {
-  \bbsengine6\util\logentry("bbsengine6.session.read.100: sessionid=".var_export($sessionid, true));
+  \bbsengine6\util\logentry("bbsengine6.session.read.100: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
   if (validate($sessionid) === false)
   {
     $data = [];
@@ -147,7 +147,7 @@ function read($sessionid)
   $stmt = \bbsengine6\database\query($dbh, 'SELECT * FROM $engine.session WHERE id = :id', [":id" => $sessionid]);
   if ($stmt === false || $stmt->rowcount() === 0)
   {
-    \bbsengine6\util\logentry("bbsengine6.session.read.120: session disappeared. sessionid=".var_export($sessionid, true));
+    \bbsengine6\util\logentry("bbsengine6.session.read.120: session disappeared. session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
     return false;
   }
 
@@ -167,7 +167,7 @@ function read($sessionid)
  */
 function write($sessionid, $data)
 {
-  \bbsengine6\util\logentry("bbsengine6.session.write.100: sessionid=$sessionid");
+  \bbsengine6\util\logentry("bbsengine6.session.write.100: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
 
   try {
     $dbh = \bbsengine6\database\connect(getDSN());
@@ -196,12 +196,12 @@ function write($sessionid, $data)
         'httponly' => true,
         'samesite' => 'Lax',
       ]);
-      \bbsengine6\util\logentry("bbsengine6.session.write.140: new sessionid=$sessionid");
+      \bbsengine6\util\logentry("bbsengine6.session.write.140: new session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
       insert($sessionid, $_SESSION);
     }
     else
     {
-      \bbsengine6\util\logentry("bbsengine6.session.write.150: updating session $sessionid");
+      \bbsengine6\util\logentry("bbsengine6.session.write.150: updating session ".\bbsengine6\util\sessionLogFingerprint($sessionid));
 
       $session = [];
       $session["data"] = \bbsengine6\util\encodejson($_SESSION);
@@ -234,7 +234,7 @@ function write($sessionid, $data)
  */
 function destroy($sessionid)
 {
-  \bbsengine6\util\logentry("_destroy.10: sessionid=".var_export($sessionid, true));
+  \bbsengine6\util\logentry("_destroy.10: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
   try {
     $dbh = \bbsengine6\database\connect(getDSN());
     \bbsengine6\database\query($dbh, 'DELETE FROM $engine.__session WHERE id = :id', [":id" => $sessionid]);
@@ -276,7 +276,7 @@ function validate($sessionid)
     \bbsengine6\util\logentry("bbsengine6.session.validate.100: rejecting malformed sessionid");
     return false;
   }
-  \bbsengine6\util\logentry("bbsengine6.session.validate.110: sessionid=".var_export($sessionid, true));
+  \bbsengine6\util\logentry("bbsengine6.session.validate.110: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
 
   try {
     $dbh = \bbsengine6\database\connect(getDSN());
@@ -290,12 +290,12 @@ function validate($sessionid)
 
 function updatelastactivity($sessionid)
 {
-  \bbsengine6\util\logentry("bbsengine6.session.updatelastactivity.100: sessionid=".var_export($sessionid, true));
+  \bbsengine6\util\logentry("bbsengine6.session.updatelastactivity.100: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
 
   try {
     $dbh = \bbsengine6\database\connect(getDSN());
     \bbsengine6\database\query($dbh, 'UPDATE $engine.__session SET lastactivity = now() WHERE id = :id', [":id" => $sessionid]);
-    \bbsengine6\util\logentry("updatelastactivity.100: sessionid=$sessionid");
+    \bbsengine6\util\logentry("updatelastactivity.100: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
     return true;
   } catch (\Throwable $e) {
     if (isset($dbh) && $dbh->inTransaction()) {
@@ -308,7 +308,7 @@ function updatelastactivity($sessionid)
 
 function insert($sessionid, $data=[])
 {
-    \bbsengine6\util\logentry("bbsengine6.session.insert.100: sessionid=".var_export($sessionid, true));
+    \bbsengine6\util\logentry("bbsengine6.session.insert.100: session=".\bbsengine6\util\sessionLogFingerprint($sessionid));
 
     try {
       $dbh = \bbsengine6\database\connect(getDSN());

@@ -13,7 +13,7 @@ require_once("session.php");
   * display the permission denied template
   *
   * @access public
-  * @since 20240810 copied from bbsengine4
+  * @since 20240810 added to the bbsengine6 page namespace
   */
  function permissiondenied($message="permission denied", $statuscode=403, $title="permission denied")
  {
@@ -24,27 +24,37 @@ require_once("session.php");
    return $res;
  }
 
- function redirect($message, $url = null, $delay = -1)
- {
-   // if we were not given a url to redirect to, get the last one that was
-   // set and use that.
-   $url = ($url === null) ? getreturntourl() : $url;
-   $title = getreturntotitle();
+  function redirect($message, $url = null, $delay = -1)
+  {
+    // Return-to values may include a URL built from request metadata. Normalize
+    // them to a local path before setting Location; never trust an external host.
+    $url = ($url === null) ? getreturntourl() : $url;
+    $title = getreturntotitle();
 
-   if ($url !== null)
-   {
-     header("Location: {$url}");
-     return;
-   }
-   $data = [];
-   $data["url"] = $url;
-   $data["delay"] = $delay;
+    $safeUrl = \bbsengine6\util\safeRedirectUrl($url);
+    if ($safeUrl === false) {
+      \bbsengine6\util\logentry("page.redirect: rejected unsafe return URL");
+      $fallback = defined('SITEURL') ? SITEURL : '/';
+      $safeUrl = \bbsengine6\util\safeRedirectUrl($fallback);
+      if ($safeUrl === false) {
+        $safeUrl = '/';
+      }
+    }
+
+    header("Location: {$safeUrl}", true, 303);
+    return;
+
+    /*
+    $data = [];
+    $data["url"] = $url;
+    $data["delay"] = $delay;
    $data["message"] = $message;
 
    util\logentry("bbsengine6.displayredirectpage.100: data=".var_export($data, true));
 
-   return \bbsengine6\displaypage($data, "redirectpage.tmpl");
- }
+    return \bbsengine6\displaypage($data, "redirectpage.tmpl");
+    */
+  }
 
 /**
  * display an error page template with message
@@ -55,7 +65,7 @@ require_once("session.php");
  * @param string $template
  * @access public
  * @since 20120608
- * @since 20230214 added to bbsengine5/engine.php
+  * @since 20230214 added to the bbsengine6 page API
  * @since 20241114 moved from engine.php to page.php and renamed
  */
 function error($message, $statuscode=418, $title="error", $template="errormessage.tmpl", $data=[])

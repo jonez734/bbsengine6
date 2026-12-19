@@ -1,125 +1,139 @@
 <?php
 /**
- * join.php - Member registration
- *
- * @copyright (c) 2007-2024 {@link https://zoidtechnologies.com/ zoidtechnologies.com} all rights reserved
- * @package bbsengine6
+ * join.php - bbsengine6 member registration.
  */
 
 require_once("/srv/www/bbsengine6/php/bootstrap.php");
-
 require_once("config.php");
 require_once("engine.php");
 require_once("session.php");
 require_once("database.php");
 require_once("libmember.php");
+require_once("libpassword.php");
 
 use bbsengine6\util\logentry;
 use bbsengine6\member\lib as memberlib;
 
-function join_insert(array $values): bool
+function join_insert(array $values)
 {
-    $currentmemberid = memberlib\getcurrentid();
-    $moniker = $values["moniker"];
+    $moniker = $values["moniker"] ?? null;
+    $email = $values["email"] ?? null;
+    $password = $values["password"] ?? null;
+    $repeatPassword = $values["repeatpassword"] ?? null;
 
-    $member = [];
-    $member["email"] = $values["email"];
-    $member["moniker"] = $moniker;
-    
-    if (memberlib\checkflag("SYSOP") === true && isset($values["credits"]))
-    {
-        $member["credits"] = intval($values["credits"]);
+    if (!is_string($moniker) || !is_string($email) || !is_string($password)
+        || !is_string($repeatPassword) || $password === "" || $password !== $repeatPassword) {
+        return false;
     }
-    else
-    {
-        $member["credits"] = 42;
+    if (preg_match('/\A[a-zA-Z0-9_]{1,32}\z/', $moniker) !== 1
+        || filter_var($email, FILTER_VALIDATE_EMAIL) === false
+        || strlen($email) > 255) {
+        return false;
     }
-    
-    $member["datecreated"] = "now()";
-    $member["createdbyid"] = $currentmemberid;
-    $member["dateupdated"] = "now()";
-    $member["updatedbyid"] = $currentmemberid;
+    if (strlen($password) > \bbsengine6\password\BCRYPT_MAX_BYTES) {
+        return \PEAR::raiseError("Password must not exceed 72 bytes.");
+    }
 
-    $pdo = \bbsengine6\database\connect(\config\SYSTEMDSN);
-    
-    try
-    {
-        $pdo->beginTransaction();
-        
-        $memberid = \bbsengine6\database\insert($pdo, "engine.__member", $member);
-        
-        $res = memberlib\setpassword($memberid ?? $moniker, $values["password"]);
-        if ($res === false)
-        {
-            $pdo->rollBack();
+    try {
+        $passwordHash = \bbsengine6\password\hash_password($password);
+    } catch (\Throwable $e) {
+        logentry("join: password hashing failed");
+        return \PEAR::raiseError("Registration could not be completed.");
+    }
+
+    $currentMoniker = memberlib\getcurrentmoniker();
+    $credits = 42;
+    if (memberlib\checkflag("SYSOP") === true && array_key_exists("credits", $values)) {
+        $creditValue = filter_var($values["credits"], FILTER_VALIDATE_INT, [
+            "options" => ["min_range" => 0, "max_range" => 1000000000],
+        ]);
+        if ($creditValue === false) {
             return false;
         }
-
-        $pdo->commit();
+        $credits = $creditValue;
     }
-    catch (\Throwable $e)
-    {
-        if ($pdo->inTransaction())
-        {
+
+    $pdo = null;
+    try {
+        $pdo = \bbsengine6\database\connect(\bbsengine6\database\getDSN());
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare(
+            "INSERT INTO engine.__member " .
+            "(moniker, email, loginid, password, credits, datecreated, createdbymoniker, dateupdated, updatedbymoniker, refcode) " .
+            "VALUES (:moniker, :email, :loginid, :password, :credits, now(), :createdby, now(), :updatedby, :refcode) " .
+            "RETURNING moniker"
+        );
+        $stmt->execute([
+            ":moniker" => $moniker,
+            ":email" => trim($email),
+            ":loginid" => $moniker,
+            ":password" => $passwordHash,
+            ":credits" => $credits,
+            ":createdby" => $currentMoniker,
+            ":updatedby" => $currentMoniker,
+            ":refcode" => is_string($values["refcode"] ?? null) && $values["refcode"] !== ""
+                ? $values["refcode"]
+                : null,
+        ]);
+        if ($stmt->fetchColumn() !== $moniker) {
+            throw new \RuntimeException("member insert returned unexpected moniker");
+        }
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($pdo instanceof \PDO && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        logentry("join.15: " . $e->getMessage());
-        return false;
+        logentry("join: member registration failed");
+        return \PEAR::raiseError("Registration could not be completed.");
     }
 
     \bbsengine6\util\actionlog(action: "join", moniker: $moniker);
-
-    $data = [];
-    \bbsengine6\displaypage($data, "thankyouforjoining.tmpl");
+    \bbsengine6\displaypage([], "thankyouforjoining.tmpl");
     return true;
 }
 
 function join_run(array $args = []): bool
 {
     \bbsengine6\session\start();
-    
-    $pdo = \bbsengine6\database\connect(\config\SYSTEMDSN);
-    
     \bbsengine6\setcurrentsite("rgs");
     \bbsengine6\setcurrentaction("join");
 
-    logentry("join.100: site=" . var_export(\bbsengine6\getcurrentsite(), true) . " action=" . var_export(\bbsengine6\getcurrentaction(), true));
-
-    $form = \bbsengine6\getquickform(\config\LOGENTRYPREFIX . "-join");
-    memberlib\buildfieldset($form, ["uniquemoniker" => true]);
+    $form = \bbsengine6\getquickform("rgs-join", "post", ["action" => "/join"]);
+    $form->getElement("mode")->setValue("join");
+    memberlib\buildfieldset($form);
     \bbsengine6\buildnewpasswordfieldset($form);
-    \bbsengine6\buildcaptchafieldset($form);
 
-    $fs = $form->addFieldset("actionsfs");
-    $gr = $fs->addGroup("actionsgr")->setSeparator("&nbsp;");
-    $gr->addElement("submit", "submit", ["value" => "apply"]);
-    
-    $const = [];
-    $const["memberid"] = isset($_REQUEST["memberid"]) ? intval($_REQUEST["memberid"]) : memberlib\getcurrentid();
-    
-    $form->addDataSource(new \bbsengine6\Form\DataSource\ArrayDataSource($const));
-  
-    $defaults = [];
-    $form->addDataSource(new \bbsengine6\Form\DataSource\ArrayDataSource($defaults));
-    
-    $res = \bbsengine6\handleform($form, "join_insert", "new member");
-    if ($res === true)
-    {
-        logentry("join.130: handleform(...) returned True");
+    $actions = $form->addFieldset("actions");
+    $group = $actions->addGroup("group")->setSeparator("&nbsp;");
+    $group->addElement("submit", "submit", ["value" => "apply"]);
+
+    if ($form->isSubmitted()
+        && (($_SERVER["REQUEST_METHOD"] ?? "") !== "POST"
+            || !\bbsengine6\util\csrfCheckRequest())) {
+        http_response_code(403);
+        \bbsengine6\page\error("Request could not be verified.", 403);
+        return false;
+    }
+
+    $result = \bbsengine6\handleform($form, "join_insert");
+    if ($result === true) {
         return true;
     }
-    
+    if ($result instanceof \PEAR) {
+        http_response_code(400);
+        \bbsengine6\page\error($result->getMessage(), 400);
+        return false;
+    }
+
     $renderer = \bbsengine6\getquickformrenderer();
     $form->render($renderer);
-    $res = \bbsengine6\displayform($renderer, "knock, knock neo...");
-    
-    return $res ?? false;
+    \bbsengine6\displayform($renderer, "Join bbsengine6");
+    return false;
 }
 
 $result = join_run();
-if ($result instanceof \PEAR)
-{
+if ($result instanceof \PEAR) {
     logentry("join.400: " . $result->toString());
-    echo "Error: " . htmlspecialchars($result->getMessage());
-    exit(1);
 }
+
+?>

@@ -1,0 +1,18 @@
+{extends file="page.tmpl"}
+{block name="title"}Delete Post{/block}
+{block name="content"}
+<div class="blurb">
+  <div class="header"><h1>Delete confirmation</h1></div>
+  <div class="body">
+    <p>Delete post with title &quot;{$data.post.title|escape:'html'}&quot;?</p>
+    <form method="post" action="">
+      <input type="hidden" name="mode" value="delete">
+      <input type="hidden" name="id" value="{$data.post.id}">
+      <input type="hidden" name="confirm" value="1">
+      <input type="hidden" name="csrf_token" value="{$data.csrfToken|escape:'html'}">
+      <button type="submit">Delete this post</button>
+      <a href="/">Do not delete this post</a>
+    </form>
+  </div>
+</div>
+{/block}

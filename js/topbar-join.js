@@ -7,7 +7,7 @@ $(document).ready(function() {
 
   const UPDATE_INTERVAL_MS = 5000;
 
-  const be = bbsengine();
+  const be = typeof bbsengine === "function" ? bbsengine() : null;
   if (!be) {
     console.error("topbar-join.100: bbsengine() returned null");
     return;

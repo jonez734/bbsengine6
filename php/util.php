@@ -18,7 +18,7 @@ namespace bbsengine6\util;
       }
 
       $logger = \Log::factory("syslog", "", LOGENTRYPREFIX, [], \PEAR_LOG_DEBUG);
-    //  $logger->log("bbsengine5.logentry.100: _SERVER=".var_export($_SERVER, true), $priority);
+      // $logger->log("bbsengine6.logentry.100: _SERVER=".var_export($_SERVER, true), $priority);
       $ip = getremoteaddr(); // $_SERVER["REMOTE_ADDR"];
 
       $logger->log($message, $priority);
@@ -29,7 +29,7 @@ namespace bbsengine6\util;
      * calls json_encode() with default parameters
      *
      * @since 20140730
-     * @since 20230329 copied from bbsengine5.php
+     * @since 20230329 moved into the bbsengine6 utility namespace
      */
     function encodejson($data)
     {
@@ -41,7 +41,7 @@ namespace bbsengine6\util;
      * decodes given json data into a dictionary (associative array)
      *
      * @since 20140730
-     * @since 20230329 copied from bbsengine5.php
+     * @since 20230329 moved into the bbsengine6 utility namespace
      */
     function decodejson($data)
     {
@@ -183,7 +183,8 @@ namespace bbsengine6\util;
       session_start();
     }
 
-    if (!isset($_SESSION[CSRF_TOKEN_NAME]))
+    $token = $_SESSION[CSRF_TOKEN_NAME] ?? null;
+    if (!is_string($token) || preg_match('/\A[a-f0-9]{64}\z/', $token) !== 1)
     {
       $_SESSION[CSRF_TOKEN_NAME] = bin2hex(random_bytes(CSRF_TOKEN_LENGTH));
     }
@@ -196,19 +197,22 @@ namespace bbsengine6\util;
     return csrfGenerateToken();
   }
 
-  function csrfValidateToken(string $token): bool
+  function csrfValidateToken($token): bool
   {
     if (session_status() === PHP_SESSION_NONE)
     {
       session_start();
     }
 
-    if (!isset($_SESSION[CSRF_TOKEN_NAME]))
+    $storedToken = $_SESSION[CSRF_TOKEN_NAME] ?? null;
+    if (!is_string($token)
+        || !is_string($storedToken)
+        || preg_match('/\A[a-f0-9]{64}\z/', $token) !== 1
+        || preg_match('/\A[a-f0-9]{64}\z/', $storedToken) !== 1)
     {
       return false;
     }
 
-    $storedToken = $_SESSION[CSRF_TOKEN_NAME];
     return hash_equals($storedToken, $token);
   }
 
@@ -220,19 +224,20 @@ namespace bbsengine6\util;
 
   function csrfCheckRequest(bool $requireOnGet = false): bool
   {
-    if ($_SERVER['REQUEST_METHOD'] === 'POST')
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    if ($method === 'POST')
     {
-      $token = $_POST[CSRF_TOKEN_NAME] ?? $_POST['csrf_token'] ?? null;
-      if ($token === null)
+      $token = $_POST[CSRF_TOKEN_NAME] ?? null;
+      if (!is_string($token))
       {
-        logentry("csrfCheckRequest.100: missing token in POST");
+        logentry("csrfCheckRequest.100: missing or malformed token in POST");
         return false;
       }
       return csrfValidateToken($token);
     }
-    elseif ($_SERVER['REQUEST_METHOD'] === 'GET')
+    elseif ($method === 'GET')
     {
-      $token = $_GET[CSRF_TOKEN_NAME] ?? $_GET['csrf_token'] ?? null;
+      $token = $_GET[CSRF_TOKEN_NAME] ?? null;
       if ($token === null)
       {
         if ($requireOnGet === true)
@@ -242,9 +247,80 @@ namespace bbsengine6\util;
         }
         return true;
       }
+      if (!is_string($token))
+      {
+        logentry("csrfCheckRequest.120: malformed token in GET");
+        return false;
+      }
       return csrfValidateToken($token);
     }
-    return true;
+    return in_array($method, ['HEAD', 'OPTIONS'], true);
+  }
+
+  /**
+   * Return a stable, non-reversible identifier for session log correlation.
+   * Never write the bearer session ID itself to logs.
+   */
+  function sessionLogFingerprint($sessionId): string
+  {
+    if (!is_string($sessionId) || $sessionId === '') {
+      return 'invalid';
+    }
+    return substr(hash('sha256', $sessionId), 0, 24);
+  }
+
+  /** Accept only safe root-relative or HTTP(S) URLs for rendered menu links. */
+  function safeMenuUrl($url): bool
+  {
+    if (!is_string($url) || $url === '' || strlen($url) > 2048
+        || preg_match('/[\x00-\x20\x7f\\\\]/', $url) === 1) {
+      return false;
+    }
+
+    if (str_starts_with($url, '/') && !str_starts_with($url, '//')) {
+      return true;
+    }
+
+    $parts = parse_url(str_starts_with($url, '//') ? 'https:' . $url : $url);
+    if (!is_array($parts)) {
+      return false;
+    }
+    $scheme = strtolower((string)($parts['scheme'] ?? ''));
+    return in_array($scheme, ['http', 'https'], true)
+        && isset($parts['host'])
+        && !isset($parts['user'])
+        && !isset($parts['pass']);
+  }
+
+  /** Normalize a return URL to a local path so redirects cannot leave this origin. */
+  function safeRedirectUrl($url): string|false
+  {
+    if (!is_string($url) || $url === '' || strlen($url) > 2048
+        || preg_match('/[\x00-\x20\x7f\\\\]/', $url) === 1
+        || str_starts_with($url, '//')) {
+      return false;
+    }
+
+    if (str_starts_with($url, '/')) {
+      return $url;
+    }
+
+    $parts = parse_url($url);
+    if (!is_array($parts)
+        || !in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
+        || !isset($parts['host'])
+        || isset($parts['user'])
+        || isset($parts['pass'])) {
+      return false;
+    }
+
+    $path = $parts['path'] ?? '/';
+    if (!is_string($path) || !str_starts_with($path, '/')) {
+      return false;
+    }
+    return $path
+      . (isset($parts['query']) ? '?' . $parts['query'] : '')
+      . (isset($parts['fragment']) ? '#' . $parts['fragment'] : '');
   }
 
   function isDebugMode(): bool

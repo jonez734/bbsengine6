@@ -1,33 +1,29 @@
 <?php
 
 require_once("/srv/www/bbsengine6/php/bootstrap.php");
-
-/*
- * this module performs a "logout" of the currently logged in member.
- *
- * @copyright (C) 2008 {@link http://zoidtechnologies.com/ Zoid Technologies} All Rights Reserved.
- */
 require_once("config.php");
-require_once("bbsenginedotorg.php");
-require_once("bbsengine4.php");
+require_once("engine.php");
+require_once("session.php");
 
-class logout
-{
-  function main()
-  {
-    session_start();
-    
-    $id = $_SESSION["currentmemberid"];
-    
-    displayredirectpage("OK -- logged out");
-    logentry("logout: OK for id #{$id}");
-    unset($_SESSION["currentmemberid"]);
+header("Cache-Control: no-store");
 
-    return;
-  }
+if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
+    // The canonical handler enforces POST and validates the synchronizer token.
+    require_once(dirname(__DIR__, 3) . "/engine/logout.php");
+    exit;
+}
+if (($_SERVER["REQUEST_METHOD"] ?? "GET") !== "GET") {
+    header("Allow: GET, POST");
+    http_response_code(405);
+    header("Content-Type: text/plain; charset=UTF-8");
+    exit("Method Not Allowed");
 }
 
-$l = new logout();
-$l->main();
+\bbsengine6\session\start();
+header("Content-Type: text/html; charset=UTF-8");
+echo '<!doctype html><html lang="en"><meta charset="utf-8"><title>Log out</title>';
+echo '<h1>Log out</h1><form method="post" action="/logout">';
+echo \bbsengine6\util\csrfTokenField();
+echo '<button type="submit">Log out</button></form></html>';
 
 ?>

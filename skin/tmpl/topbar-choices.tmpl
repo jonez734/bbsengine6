@@ -7,9 +7,9 @@
   <div class="end choice" data-req="topbar.choices">
    <div class="inner">
    {if $choice.name === $currentpage || $choice.name == $currentsite || $choice.name === $currentaction|cat:$currentpage}
-    {if $class !== ""}<span class="{$class}"></span>&nbsp;{/if}<b>{$choice.title}</b>
-   {else}
-    {if $class !== ""}<span class="{$class}"></span>&nbsp;{/if}<a href="{$choice.url}">{$choice.name}</a>
+     {if $class !== ""}<span class="{$class|escape:'html'}"></span>&nbsp;{/if}<b>{$choice.title|escape:'html'}</b>
+    {else}
+     {if $class !== ""}<span class="{$class|escape:'html'}"></span>&nbsp;{/if}<a href="{$choice.url|escape:'html'}">{$choice.name|escape:'html'}</a>
    {/if}
    </div>
   </div>

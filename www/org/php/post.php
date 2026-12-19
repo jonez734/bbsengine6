@@ -1,383 +1,333 @@
 <?php
 
 require_once("/srv/www/bbsengine6/php/bootstrap.php");
-
 require_once("config.php");
-require_once("vfw10058.php");
-require_once("bbsengine4.php");
+require_once("engine.php");
+require_once("session.php");
+require_once("database.php");
+require_once("libmember.php");
+require_once("bbsenginedotorg.php");
+
+function org_post_id($value): ?int
+{
+    if (is_int($value)) {
+        return $value > 0 ? $value : null;
+    }
+    if (!is_string($value) || preg_match('/\A[1-9][0-9]{0,9}\z/', $value) !== 1) {
+        return null;
+    }
+    return (int)$value;
+}
+
+function org_post_slug(string $title): string
+{
+    $slug = strtolower(trim($title));
+    $slug = preg_replace('/[^a-z0-9]+/', '-', $slug) ?? '';
+    $slug = trim($slug, '-');
+    return $slug !== '' ? $slug : 'post-' . substr(hash('sha256', $title), 0, 12);
+}
+
+function org_post_checkbox($value): bool
+{
+    if (is_bool($value)) {
+        return $value;
+    }
+    if (is_int($value)) {
+        return $value === 1;
+    }
+    return is_string($value) && in_array(strtolower($value), ['1', 'on', 'yes', 'true'], true);
+}
 
 class post
 {
-  var $dbh = null;
-  var $form = null;
-  
-  function buildpostfieldset()
-  {
-    $this->form = getquickform("vfw10058-post");
-    $this->form->addElement("header", "", "Post");
-
-    $this->form->addElement("text", "title", "Title");
-
-    $this->form->addRule("title", "'Title' is a required field.", "required");
-
-    $this->form->addElement("checkbox", "membersonly", "Post will only be visible to <i>members</i>.");
-    
-    $this->form->addElement("textarea", "body", "Message", array("cols" => 45, "rows" => 15));
-    buildcaptchafieldset($this->form);
-    return;
-  }
-  
-  function update($values)
-  {
-    if (!flag("ADMIN"))
+    private function pdo(): \PDO
     {
-      logentry("post.46: permission denied trying to update post");
-      displaypermissiondenied();
-      return;
+        return \bbsengine6\database\connect(\bbsengine6\database\getDSN());
     }
 
-    $postid = $values["id"];
-    $currentmemberid = getcurrentmemberid();
-    $post = array();
-    $post["title"] = $values["title"];
-    $post["body"] = $values["body"];
-    $post["modifiedbyid"] = $currentmemberid;
-    $post["datemodified"] = "now()";
-    $post["membersonly"] = isset($values["membersonly"]) ? True : False;
-    
-    $res = $this->dbh->autoExecute("__post", $post, MDB2_AUTOQUERY_UPDATE, "id=".$this->dbh->quote($postid, "integer"));
-    if (PEAR::isError($res))
+    private function showForm(string $mode, ?array $postData = null): void
     {
-      logentry("post.44: " . $res->toString());
-      return PEAR::raiseError("Database Error (code: post.44)");
-    }
-    displayredirectpage("OK. Post Updated");
-    return;
-  }
-  
-  function edit()
-  {
-    $id = isset($_REQUEST["id"]) ? intval($_REQUEST["id"]) : null;
-    
-    $post = getpost($id);
-    if (PEAR::isError($post))
-    {
-      logentry("post.40: " . $post->toString());
-      return PEAR::raiseError("Database Error (code: post.40)");
-    }
-    
-    if ($post === null)
-    {
-      logentry("post.42: getpost() returned null for id=".var_export($id, true));
-      return PEAR::raiseError("Input Error (code: post.42)");
-    }
-    
-    if (!access_post("edit", $post))
-    {
-      logentry("post.44: edit permission denied for post #{$id}");
-      displaypermissiondenied();
-      return;
-    }
+        $form = \bbsengine6\getquickform(
+            "org-post-" . $mode,
+            "post",
+            ["action" => "/php/post.php?mode=" . rawurlencode($mode)]
+        );
+        $form->getElement("mode")->setValue($mode);
+        if ($postData !== null) {
+            $form->getElement("id")->setValue((string)$postData["id"]);
+        }
 
-    $this->buildpostfieldset();
-    $buttons = array();
-    $buttons[] = &HTML_QuickForm::createElement("submit", null, "Edit Post");
-    $this->form->addGroup($buttons);
+        $fieldset = $form->addElement("fieldset");
+        $fieldset->setLabel($mode === "edit" ? "Edit Post" : "Add Post");
 
-    $const = array();
-    $const["mode"] = "edit";
-    $const["id"] = $id;
-    $this->form->setConstants($const);
+        $title = $fieldset->addElement("text", "title");
+        $title->setLabel("Title");
+        $title->addRule("required", "Title is required.");
+        $title->addRule("maxlength", "Title must be 200 characters or fewer.", 200);
 
-    $def = $post;
-    $this->form->setDefaults($def);
+        $membersOnly = $fieldset->addElement("checkbox", "membersonly");
+        $membersOnly->setLabel("Post will only be visible to members.");
 
-    if ($this->form->isSubmitted() && $this->form->validate())
-    {
-      $this->form->freeze();
-      $this->form->applyFilter("__ALL__", "trim");
-      $this->form->applyFilter("__ALL__", "strip_tags");
-      $res = $this->form->process(array($this, "update"), True);
-      if (PEAR::isError($res))
-      {
-        logentry("post.40: " . $res->toString());
-        return PEAR::raiseError("Post Failed (code: post.40)");
-      }
-      return;
+        $body = $fieldset->addElement("textarea", "body", ["cols" => 45, "rows" => 15]);
+        $body->setLabel("Message");
+        $body->addRule("required", "Message is required.");
+        $body->addRule("maxlength", "Message must be 100,000 characters or fewer.", 100000);
+
+        $actions = $form->addFieldset("actions");
+        $actions->addElement("submit", "submit", ["value" => $mode === "edit" ? "Edit Post" : "Add Post"]);
+
+        if ($postData !== null) {
+            $form->setDefaults([
+                "title" => (string)($postData["title"] ?? ""),
+                "body" => (string)($postData["body"] ?? ""),
+                "membersonly" => \bbsengine6\util\toboolean($postData["membersonly"] ?? false),
+            ]);
+        }
+
+        if ($form->isSubmitted()
+            && (($_SERVER["REQUEST_METHOD"] ?? "") !== "POST"
+                || !\bbsengine6\util\csrfCheckRequest())) {
+            http_response_code(403);
+            \bbsengine6\page\error("Request could not be verified.", 403);
+            return;
+        }
+
+        $callback = $mode === "edit"
+            ? function (array $values) { return $this->updatePost($values); }
+            : function (array $values) { return $this->insertPost($values); };
+        $result = \bbsengine6\handleform($form, $callback);
+        if ($result === true) {
+            return;
+        }
+        if ($result instanceof \PEAR) {
+            http_response_code(400);
+            \bbsengine6\page\error("Post could not be saved. Check the form and your account permissions.", 400);
+            return;
+        }
+
+        $renderer = \bbsengine6\getquickformrenderer();
+        $form->render($renderer);
+        \bbsengine6\displayform($renderer, $mode === "edit" ? "Edit Post" : "Add Post");
     }
 
-    if ($this->form->elementExists("captcha"))
+    private function insertPost(array $values)
     {
-      $elem = $this->form->getElement("captcha");
-      $elem->setValue("");
+        if (!accesspost("add")) {
+            return \PEAR::raiseError("Permission denied.");
+        }
+        $title = $values["title"] ?? null;
+        $body = $values["body"] ?? null;
+        if (!is_string($title) || !is_string($body)
+            || trim($title) === "" || trim($body) === ""
+            || strlen($title) > 200 || strlen($body) > 100000) {
+            return \PEAR::raiseError("Invalid post content.");
+        }
+
+        $memberId = getcurrentorgmemberid();
+        if ($memberId === null || $memberId < 1) {
+            return \PEAR::raiseError("Your account is not linked to an org profile.");
+        }
+
+        $pdo = $this->pdo();
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare(
+                "INSERT INTO __post " .
+                "(title, dateposted, postedbyid, modifiedbyid, datemodified, name, body, approved, membersonly) " .
+                "VALUES (:title, now(), :postedbyid, :modifiedbyid, now(), :name, :body, :approved, :membersonly) " .
+                "RETURNING id"
+            );
+            $stmt->execute([
+                ":title" => trim($title),
+                ":postedbyid" => $memberId,
+                ":modifiedbyid" => $memberId,
+                ":name" => org_post_slug($title),
+                ":body" => $body,
+                ":approved" => "f",
+                ":membersonly" => org_post_checkbox($values["membersonly"] ?? null),
+            ]);
+            $postId = (int)$stmt->fetchColumn();
+            if ($postId < 1) {
+                throw new \RuntimeException("post insert returned no ID");
+            }
+            $category = $pdo->prepare("INSERT INTO map_post_category (postid, categorypath) VALUES (:id, :path)");
+            $category->execute([":id" => $postId, ":path" => "top"]);
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            \bbsengine6\util\logentry("post.insert: database operation failed");
+            return \PEAR::raiseError("Post could not be saved.");
+        }
+
+        \bbsengine6\page\redirect("OK. Post Added.");
+        return true;
     }
 
-    $renderer = new HTML_QuickForm_Renderer_Array(True);
-    $this->form->accept($renderer);
-
-    $page = getpage("Post");
-    $page->addStyleSheet(SKINURL . "css/vfw10058.css");
-
-    $page->addStyleSheet(SKINURL . "css/form.css");
-    $page->addBodyContent(fetchheader());
-    $tmpl = \bbsengine6\getsmarty();
-    $tmpl->assign("form", $renderer->toArray());
-    $page->addBodyContent($tmpl->fetch("form.tmpl"));
-    $page->addBodyContent(fetchfooter());
-    $page->display();
-    return;
-    
-  }
-  
-  function insert($values)
-  {
-    setcurrentpage("blog");
-    
-    $currentmemberid = getcurrentmemberid();
-    
-    $this->dbh->beginTransaction();
-
-    $post = array();
-    $post["title"] = $values["title"];
-    $post["dateposted"] = "now()";
-    $post["postedbyid"] = $currentmemberid;
-    $post["modifiedbyid"] = $currentmemberid;
-    $post["datemodified"] = "now()";
-    $post["name"] = buildname($post["title"]);
-    $post["body"] = $values["body"];
-    $post["approved"] = "f";
-    $post["membersonly"] = isset($values["membersonly"]) ? True : False;
-
-//    var_export($post);
-//    return;
-    $res = $this->dbh->autoExecute("__post", $post, MDB2_AUTOQUERY_INSERT);
-    if (PEAR::isError($res))
+    private function updatePost(array $values)
     {
-      logentry("post.30: " . $res->toString());
-      $this->dbh->rollback();
-      return PEAR::raiseError("Database Error (code: post.30)");
+        if (!accesspost("edit")) {
+            return \PEAR::raiseError("Permission denied.");
+        }
+        $id = org_post_id($values["id"] ?? null);
+        $title = $values["title"] ?? null;
+        $body = $values["body"] ?? null;
+        if ($id === null || !is_string($title) || !is_string($body)
+            || trim($title) === "" || trim($body) === ""
+            || strlen($title) > 200 || strlen($body) > 100000) {
+            return \PEAR::raiseError("Invalid post content.");
+        }
+        $memberId = getcurrentorgmemberid();
+        if ($memberId === null || $memberId < 1) {
+            return \PEAR::raiseError("Your account is not linked to an org profile.");
+        }
+
+        try {
+            $stmt = $this->pdo()->prepare(
+                "UPDATE __post SET title = :title, body = :body, modifiedbyid = :memberid, " .
+                "datemodified = now(), name = :name, membersonly = :membersonly WHERE id = :id"
+            );
+            $stmt->execute([
+                ":title" => trim($title),
+                ":body" => $body,
+                ":memberid" => $memberId,
+                ":name" => org_post_slug($title),
+                ":membersonly" => org_post_checkbox($values["membersonly"] ?? null),
+                ":id" => $id,
+            ]);
+            if ($stmt->rowCount() !== 1) {
+                return \PEAR::raiseError("Post not found.");
+            }
+        } catch (\Throwable $e) {
+            \bbsengine6\util\logentry("post.update: database operation failed");
+            return \PEAR::raiseError("Post could not be updated.");
+        }
+
+        \bbsengine6\page\redirect("OK. Post Updated");
+        return true;
     }
 
-    $postid = $this->dbh->lastInsertId("__post");
-//    print "postid=".var_export($postid, true);
-
-    $categories = array("top");
-    foreach ($categories as $category)
+    private function renderDeleteConfirmation(array $postData): void
     {
-      $map = array();
-      $map["postid"] = $postid;
-      $map["categorypath"] = $category;
-      $res = $this->dbh->autoExecute("map_post_category", $map, MDB2_AUTOQUERY_INSERT);
-      if (PEAR::isError($res))
-      {
-        logentry("post.40: " . $res->toString());
-        $this->dbh->rollback();
-        return PEAR::raiseError("Database Error (code: post.40)");
-      }
-    }
-    $this->dbh->commit();
-    displayredirectpage("OK. Post Added.");
-    
-    return;
-  }
-
-  function add()
-  {
-    if (!access_post("add"))
-    {
-      logentry("post.46: permission denied trying to add post");
-      displaypermissiondenied();
-      return;
+        \bbsengine6\displaypage([
+            "post" => $postData,
+            "csrfToken" => \bbsengine6\util\csrfGetToken(),
+        ], "post-delete-confirmation.tmpl");
     }
 
-    $this->buildpostfieldset();
-    $buttons = array();
-    $buttons[] = &HTML_QuickForm::createElement("submit", null, "Add Post");
-    $this->form->addGroup($buttons);
-
-    $const = array();
-    $const["mode"] = "add";
-    $this->form->setConstants($const);
-
-    $def = array();
-    $this->form->setDefaults($def);
-
-    if ($this->form->isSubmitted() && $this->form->validate())
+    private function deletePost(int $id): void
     {
-      $this->form->freeze();
-      $this->form->applyFilter("__ALL__", "trim");
-      $this->form->applyFilter("__ALL__", "strip_tags");
-      $res = $this->form->process(array($this, "insert"), True);
-      if (PEAR::isError($res))
-      {
-        logentry("post.40: " . $res->toString());
-        return PEAR::raiseError("Post Failed (code: post.40)");
-      }
-      return;
+        $postData = getpost($id);
+        if (!is_array($postData)) {
+            http_response_code(404);
+            \bbsengine6\page\error("Post not found.", 404);
+            return;
+        }
+        if (!accesspost("delete", $postData)) {
+            http_response_code(403);
+            \bbsengine6\page\error("Permission denied.", 403);
+            return;
+        }
+
+        if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "GET") {
+            $this->renderDeleteConfirmation($postData);
+            return;
+        }
+        if (($_SERVER["REQUEST_METHOD"] ?? "") !== "POST"
+            || !\bbsengine6\util\csrfCheckRequest()
+            || ($_POST["confirm"] ?? null) !== "1") {
+            http_response_code(403);
+            \bbsengine6\page\error("Request could not be verified.", 403);
+            return;
+        }
+
+        try {
+            $stmt = $this->pdo()->prepare("DELETE FROM __post WHERE id = :id");
+            $stmt->execute([":id" => $id]);
+            if ($stmt->rowCount() !== 1) {
+                http_response_code(404);
+                \bbsengine6\page\error("Post not found.", 404);
+                return;
+            }
+        } catch (\Throwable $e) {
+            \bbsengine6\util\logentry("post.delete: database operation failed");
+            http_response_code(500);
+            \bbsengine6\page\error("Post could not be deleted.", 500);
+            return;
+        }
+        \bbsengine6\page\redirect("Post Deleted");
     }
 
-    if ($this->form->elementExists("captcha"))
+    private function viewPost(int $id): void
     {
-      $elem = $this->form->getElement("captcha");
-      $elem->setValue("");
+        $postData = getpost($id);
+        if (!is_array($postData)) {
+            http_response_code(404);
+            \bbsengine6\page\error("Post not found.", 404);
+            return;
+        }
+        if (!accesspost("view", $postData)) {
+            http_response_code(403);
+            \bbsengine6\page\error("Permission denied.", 403);
+            return;
+        }
+        \bbsengine6\setcurrentpage("post");
+        \bbsengine6\setcurrentaction("view");
+        \bbsengine6\displaypage(["post" => $postData], "post.tmpl");
     }
 
-    $renderer = new HTML_QuickForm_Renderer_Array(True);
-    $this->form->accept($renderer);
-
-    $page = getpage("Post");
-    $page->addStyleSheet(SKINURL . "css/vfw10058.css");
-
-    $page->addStyleSheet(SKINURL . "css/form.css");
-    $page->addBodyContent(fetchheader());
-    $tmpl = \bbsengine6\getsmarty();
-    $tmpl->assign("form", $renderer->toArray());
-    $page->addBodyContent($tmpl->fetch("form.tmpl"));
-    $page->addBodyContent(fetchfooter());
-    $page->display();
-    return;
-  }
-
-  function delete()
-  {
-    
-    $id = isset($_REQUEST["id"]) ? intval($_REQUEST["id"]) : null;
-    $sql = "select 1 from post where id=?";
-    $dat = array($id);
-    $res = $this->dbh->getOne($sql, null, $dat, array("integer"));
-    if (PEAR::isError($res))
+    function main(): void
     {
-      logentry("post.41: " . $res->toString());
-      return PEAR::raiseError("Database Error (code: post.41)");
-    }
-    if ($res === null)
-    {
-      return PEAR::raiseError("Input Error (code: post.42)");
-    }
-    
-    if (!access_post("delete", $post))
-    {
-      logentry("post.14: delete permission denied for post id #{$id}");
-      return PEAR::raiseError("Permission Denied (code: post.14)");
-    }
+        \bbsengine6\session\start();
+        $method = $_SERVER["REQUEST_METHOD"] ?? "GET";
+        $mode = $method === "POST" ? ($_POST["mode"] ?? null) : ($_GET["mode"] ?? null);
+        if (!is_string($mode)) {
+            http_response_code(400);
+            \bbsengine6\page\error("Invalid post request.", 400);
+            return;
+        }
 
-    $confirm = isset($_REQUEST["confirm"]) ? True : False;
-    if ($confirm === False)
-    {
-      $post = getpost($id);
-      $posttitle = $post["title"];
-      displaydeleteconfirmation("Delete post with title &quot;{$posttitle}&quot;?", "/post-delete-{$id}?confirm", "Delete this post", "/", "Do not delete this post");
-      return;
+        if ($mode === "add") {
+            if (!accesspost("add")) {
+                http_response_code(403);
+                \bbsengine6\page\error("Permission denied.", 403);
+                return;
+            }
+            \bbsengine6\setcurrentpage("post");
+            \bbsengine6\setcurrentaction("add");
+            $this->showForm("add");
+            return;
+        }
+
+        $id = org_post_id($method === "POST" ? ($_POST["id"] ?? null) : ($_GET["id"] ?? null));
+        if ($id === null) {
+            http_response_code(400);
+            \bbsengine6\page\error("Invalid post ID.", 400);
+            return;
+        }
+
+        if ($mode === "view") {
+            $this->viewPost($id);
+        } elseif ($mode === "edit") {
+            $postData = getpost($id);
+            if (!is_array($postData) || !accesspost("edit", $postData)) {
+                http_response_code(is_array($postData) ? 403 : 404);
+                \bbsengine6\page\error(is_array($postData) ? "Permission denied." : "Post not found.", http_response_code());
+                return;
+            }
+            \bbsengine6\setcurrentpage("post");
+            \bbsengine6\setcurrentaction("edit");
+            $this->showForm("edit", $postData);
+        } elseif ($mode === "delete") {
+            $this->deletePost($id);
+        } else {
+            http_response_code(400);
+            \bbsengine6\page\error("Invalid post request.", 400);
+        }
     }
-
-    $res = $this->dbh->autoExecute("__post", null, MDB2_AUTOQUERY_DELETE, "id=".$this->dbh->quote($id));
-    if (PEAR::isError($res))
-    {
-      logentry("post.44: " . $res->toString());
-      return PEAR::raiseError("Database Error (code: post.44)");
-    }
-    displayredirectpage("Post Deleted");
-    return;
-  }
-
-  function view()
-  {
-    $id = isset($_REQUEST["id"]) ? intval($_REQUEST["id"]) : null;
-    $post = getpost($id);
-    if (PEAR::isError($post))
-    {
-      logentry("post.52: ".$post->toString());
-      return PEAR::raiseError("Database Error (code: post.52)");
-    }
-
-    if ($post === null)
-    {
-      logentry("post.54: getpost() returned null");
-      return PEAR::raiseError("Input Error (code: post.54)");
-    }
-    
-    if (access_post("view", $post) === False)
-    {
-      logentry("post.56: view permission denied for post #{$id}");
-      return PEAR::raiseError("Permission Denied (code: post.56)");
-    }
-
-    setcurrentpage("sophia");
-    setcurrentaction("view");
-    
-    $posttitle = $post["title"];
-    
-    $title = "Post - {$posttitle}";
-    $page = getpage($title);
-    $page->addStyleSheet(SKINURL . "css/vfw10058.css");
-
-    $page->addStyleSheet(SKINURL . "css/post.css");
-    $page->addBodyContent(fetchheader());
-    $tmpl = \bbsengine6\getsmarty();
-    $tmpl->assign("post", $post);
-    $page->addBodyContent($tmpl->fetch("post.tmpl"));
-    $page->addBodyContent(fetchfooter());
-    $page->display();
-    return;
-  }
-
-  /** 
-   * access checking function influenced by gunn and drupal
-   *
-   * @since 20110803
-   *
-   */
-  function access($op, $post=null, $uid=null)
-  {
-    return access_post($op, $post, $uid);
-  }
-  
-  function main()
-  {
-    session_start();
-    
-    $mode = isset($_REQUEST["mode"]) ? $_REQUEST["mode"] : null;
-    
-    $this->dbh = dbconnect(SYSTEMDSN);
-    if (PEAR::isError($this->dbh))
-    {
-      logentry("post.10: " . $this->dbh->toString());
-      return PEAR::raiseError("Database Error (code: post.10)");
-    }
-
-    switch ($mode)
-    {
-      case "add":
-        $res = $this->add();
-        break;
-      case "view":
-        $res = $this->view();
-        break;
-      case "edit":
-        $res = $this->edit();
-        break;
-      case "delete":
-        $res = $this->delete();
-        break;
-      default:
-        return PEAR::raiseError("Input Error (code: post.20)");
-    }
-
-    if (PEAR::isError($res))
-    {
-      return PEAR::raiseError($res);
-    }
-
-    $this->dbh->disconnect();
-    return;
-  }
-};
-
-$a = new post();
-$b = $a->main();
-if (PEAR::isError($b))
-{
-  logentry("post.100: " . $b->toString());
-  displayerrormessage($b->getMessage());
-  exit;
 }
+
+(new post())->main();
+
+?>

@@ -334,9 +334,9 @@ foreach ($templates_to_check as $path => $rules) {
 echo "\nTest Group 4: page-markdown-sections.tmpl guards the per-section <h2>\n";
 
 $page_tmpl = "/home/opencode/data/work/bbsengine6/skin/tmpl/page-markdown-sections.tmpl";
-$h2_line_re = '/<h2>{\$section\.header}<\/h2>/';
-$h2_literal = '<h2>{$section.header}</h2>';
-$h1_literal = '<h1>{$data.title}</h1>';
+$h2_line_re = '/<h2>\{\$section\.header\|escape:\'html\'\}<\/h2>/';
+$h2_literal = "<h2>{\$section.header|escape:'html'}</h2>";
+$h1_literal = "<h1>{\$data.title|escape:'html'}</h1>";
 
 run_test('page-markdown-sections.tmpl: every ' . $h2_literal . ' is guarded by {if $section.header}', function() use ($page_tmpl, $h2_line_re, $h2_literal) {
     if (!file_exists($page_tmpl)) {
@@ -375,7 +375,7 @@ run_test('page-markdown-sections.tmpl: every ' . $h2_literal . ' is guarded by {
     }
 });
 
-run_test("page-markdown-sections.tmpl: page-level <h1> is rendered from \$data.title (not section.header)", function() use ($page_tmpl, $h1_literal) {
+run_test("page-markdown-sections.tmpl: escaped page-level <h1> is rendered from \$data.title", function() use ($page_tmpl, $h1_literal) {
     if (!file_exists($page_tmpl)) {
         throw new Exception("template not found: $page_tmpl");
     }
@@ -386,6 +386,25 @@ run_test("page-markdown-sections.tmpl: page-level <h1> is rendered from \$data.t
             "rendering it from \$section.header reintroduces the duplicate " .
             "(sections[0].header is '' in the post-fix contract)."
         );
+    }
+});
+
+echo "\nTest Group 5: frontmatter-derived metadata is escaped in HTML contexts\n";
+
+run_test("page-markdown-sections.tmpl: title and section metadata use HTML escaping", function() use ($page_tmpl) {
+    $src = file_get_contents($page_tmpl);
+    foreach ([
+        "\$data.title|escape:'html'",
+        "\$section.header|escape:'html'",
+        "\$section.date|escape:'html'",
+        "\$section.author|escape:'html'",
+    ] as $needle) {
+        if (strpos($src, $needle) === false) {
+            throw new Exception("missing explicit HTML escape for {$needle}");
+        }
+    }
+    if (strpos($src, '{$section.content|escape') !== false) {
+        throw new Exception("Parsedown-safe section HTML should remain rendered as HTML");
     }
 });
 
