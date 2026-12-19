@@ -8,7 +8,6 @@ prompt reads, so the characters arrive together.
 
 import importlib
 import os
-import pty
 
 import pytest
 
@@ -17,13 +16,8 @@ inp = importlib.import_module("bbsengine6.io.inputstring")
 
 
 @pytest.fixture
-def paste(monkeypatch):
-    master, slave = pty.openpty()
-    rs = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
-    ws = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
-    saved_in, saved_out = common._current_input_stream, common._current_output_stream
-    common.set_input_stream(rs)
-    common.set_output_stream(ws)
+def paste(io_pty, monkeypatch):
+    master = io_pty.master
     monkeypatch.setattr(inp, "get_cursor_position", lambda timeout=1.0: (1, 1))
 
     def run(text: str, max_width: int = 200) -> str:
@@ -31,12 +25,6 @@ def paste(monkeypatch):
         return inp.inputstring("> ", max_width=max_width)
 
     yield run
-    common.set_input_stream(saved_in)
-    common.set_output_stream(saved_out)
-    rs.close()
-    ws.close()
-    os.close(master)
-    os.close(slave)
 
 
 def test_plain_paste_arrives_intact(paste):

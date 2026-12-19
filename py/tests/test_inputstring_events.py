@@ -6,7 +6,6 @@ and escape keys taken from the queue returned without pushing events at all.
 
 import importlib
 import os
-import pty
 import threading
 import time
 
@@ -18,13 +17,8 @@ inp = importlib.import_module("bbsengine6.io.inputstring")
 
 
 @pytest.fixture
-def term(monkeypatch):
-    master, slave = pty.openpty()
-    rs = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
-    ws = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
-    saved_in, saved_out = common._current_input_stream, common._current_output_stream
-    common.set_input_stream(rs)
-    common.set_output_stream(ws)
+def term(io_pty, monkeypatch):
+    master = io_pty.master
     monkeypatch.setattr(inp, "get_cursor_position", lambda timeout=1.0: (1, 1))
     seen = []
     g.register_key_event_handler("test-events", lambda e: seen.append((e.stage, e.processed_key)))
@@ -43,12 +37,6 @@ def term(monkeypatch):
     yield run
     g.stop_event_dispatcher()
     g.unregister_key_event_handler("test-events")
-    common.set_input_stream(saved_in)
-    common.set_output_stream(saved_out)
-    rs.close()
-    ws.close()
-    os.close(master)
-    os.close(slave)
 
 
 def test_f1_and_f2_arrive_as_help_and_messages_during_prompt(term):
@@ -63,12 +51,10 @@ def test_f1_and_f2_arrive_as_help_and_messages_during_prompt(term):
     assert names.index("KEY_HELP") < names.index("KEY_MESSAGES")
 
 
-def test_returned_key_names_are_unchanged(term):
+def test_returned_key_names_are_unchanged(io_pty):
     # The reader still returns KEY_F1 / KEY_F2; only the event name is aliased.
     common._input_queue.clear()
-    master, slave = pty.openpty()
-    rs = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
-    common.set_input_stream(rs)
+    master = io_pty.master
     try:
         g.begin_raw_session()
         os.write(master, b"\x1bOP")
@@ -76,6 +62,4 @@ def test_returned_key_names_are_unchanged(term):
         assert g.getch_str(timeout=0.5, check_notifications=False) == "KEY_F1"
     finally:
         g.end_raw_session()
-        rs.close()
-        os.close(master)
-        os.close(slave)
+        common._input_queue.clear()

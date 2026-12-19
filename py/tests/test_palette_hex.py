@@ -83,3 +83,19 @@ def test_rgb_command_background_with_decimal_triplet():
 def test_rgb_command_rejects_out_of_range_decimal():
     with pytest.raises(ValueError):
         list(echo_mod.tokenize("{rgb:256,0,0}"))
+
+
+@pytest.mark.parametrize("value", [-1, 256])
+def test_palette_rgb_rejects_out_of_range_channels(value):
+    with pytest.raises(ValueError):
+        palette.rgb(38, (value, 0, 0))
+
+
+def test_palette_rgb_rejects_invalid_foreground_background_selector():
+    with pytest.raises(ValueError):
+        palette.rgb(39, (0, 0, 0))
+
+
+def test_palette_darken_rejects_invalid_foreground_background_selector():
+    with pytest.raises(ValueError):
+        palette.darken("38m\x1b[2J", (0, 0, 0), 0.5)

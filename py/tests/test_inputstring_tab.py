@@ -5,7 +5,6 @@ editor that needs real tabs).
 
 import importlib
 import os
-import pty
 import threading
 import time
 
@@ -23,13 +22,8 @@ def completer(buffer, curpos=0, **kwargs):
 
 
 @pytest.fixture
-def term(monkeypatch):
-    master, slave = pty.openpty()
-    rs = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
-    ws = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
-    saved_in, saved_out = common._current_input_stream, common._current_output_stream
-    common.set_input_stream(rs)
-    common.set_output_stream(ws)
+def term(io_pty, monkeypatch):
+    master = io_pty.master
     monkeypatch.setattr(inp, "get_cursor_position", lambda timeout=1.0: (1, 1))
     # The bottom bar's {savecursor} asks echo for the cursor too; answer it the same way.
     monkeypatch.setattr(echo_mod, "get_cursor_position", lambda timeout=1.0: (1, 1))
@@ -43,12 +37,6 @@ def term(monkeypatch):
         return inp.inputstring("> ", **kwargs)
 
     yield run
-    common.set_input_stream(saved_in)
-    common.set_output_stream(saved_out)
-    rs.close()
-    ws.close()
-    os.close(master)
-    os.close(slave)
 
 
 def test_typed_tab_completes_unambiguous_prefix(term):
@@ -58,6 +46,13 @@ def test_typed_tab_completes_unambiguous_prefix(term):
 def test_typed_tab_on_ambiguous_prefix_does_not_complete(term):
     # Two matches: the prefix is left as typed.
     assert term([b"ap", b"\t", b"\r"], completer=completer) == "ap"
+
+
+def test_completion_over_max_len_is_ignored(term):
+    def too_long(_word, **_kwargs):
+        return ["abcdef"]
+
+    assert term([b"a", b"\t", b"\r"], completer=too_long, max_len=3) == "a"
 
 
 def test_full_buffer_completer_can_use_directory_prefix(term):

@@ -1,4 +1,5 @@
 import functools
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -55,6 +56,34 @@ class Token:
 
 _current_stream_lock = threading.Lock()
 _terminal_state_lock = threading.Lock()
+_terminal_query_lock = threading.Lock()
+
+
+def _serialize_terminal_query(func):
+    """Keep terminal query/reply exchanges from consuming each other's replies."""
+    @functools.wraps(func)
+    def wrapped(*args, **kwargs):
+        with _terminal_query_lock:
+            return func(*args, **kwargs)
+
+    return wrapped
+
+
+@contextmanager
+def _terminal_query_session():
+    """Drain pending keys, enter query-safe tty mode, and always restore it."""
+    with _current_stream_lock:
+        stream = _in_stream()
+        drain_stream_to_queue(stream, _queue())
+        fd = stream.fileno()
+        old_settings = termios.tcgetattr(fd)
+
+    try:
+        if not _in_raw_session():
+            _enter_raw(fd)
+        yield fd
+    finally:
+        _restore_cooked(fd, old_settings)
 
 
 def _in_stream():
@@ -138,9 +167,9 @@ def set_input_stream(stream):
 _input_queue_lock = threading.Lock()
 
 #: A complete DA1 or DA2 reply in the queue: ESC [ ? digits/; c, or ESC [ > digits/; c.
-_DA_REPLY_QUEUE_RE = re.compile(r"\x1b\[[?>][0-9;]*c")
-#: A complete XTGETTCAP reply (DCS 0/1 + r, hex name, optional =hex value, ST).
-_XTGETTCAP_QUEUE_RE = re.compile(r"\x1bP[01]\+r[0-9A-Fa-f]+(?:=[0-9A-Fa-f]*)?\x1b\\")
+_DA_REPLY_QUEUE_RE = terminal.ANY_DA_REPLY_RE
+#: A complete XTGETTCAP reply (DCS 0/1 + r, optional hex name/value, ST).
+_XTGETTCAP_QUEUE_RE = terminal.XTGETTCAP_REPLY_RE
 
 
 def discard_da_replies() -> int:
@@ -156,7 +185,11 @@ def discard_da_replies() -> int:
         if not queue:
             return 0
         text = "".join(queue)
-        found = _DA_REPLY_QUEUE_RE.findall(text) + _XTGETTCAP_QUEUE_RE.findall(text)
+        found = [
+            match.group(0)
+            for pattern in (_DA_REPLY_QUEUE_RE, _XTGETTCAP_QUEUE_RE)
+            for match in pattern.finditer(text)
+        ]
         if not found:
             return 0
         cleaned = _XTGETTCAP_QUEUE_RE.sub("", _DA_REPLY_QUEUE_RE.sub("", text))
@@ -246,14 +279,21 @@ def begin_raw_session() -> None:
     with _current_stream_lock:
         # Keys already typed are in the cooked line discipline; setraw() would
         # discard them. Queue them first, in arrival order.
-        drain_stream_to_queue(_in_stream(), _queue())
-        _enter_raw(fd)
-        # setraw() also clears OPOST, which turns off the tty's LF-to-CRLF translation.
-        # Without it, a bare "\n" (from {f6}, and so from the Enter key) moves the cursor
-        # down without returning to column 0. Input stays raw: only the output flag changes.
-        attrs = termios.tcgetattr(fd)
-        attrs[1] |= termios.OPOST | termios.ONLCR
-        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        try:
+            drain_stream_to_queue(_in_stream(), _queue())
+            _enter_raw(fd)
+            # setraw() also clears OPOST, which turns off the tty's LF-to-CRLF translation.
+            # Without it, a bare "\n" (from {f6}, and so from the Enter key) moves the cursor
+            # down without returning to column 0. Input stays raw: only the output flag changes.
+            attrs = termios.tcgetattr(fd)
+            attrs[1] |= termios.OPOST | termios.ONLCR
+            termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        except BaseException:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, settings)
+            except Exception:
+                pass
+            raise
     _session_raw_fd = fd
     _session_raw_settings = settings
 
@@ -299,34 +339,11 @@ def _in_raw_session() -> bool:
 # --------------------------
 
 
-def _read_terminal_response(terminator: str, timeout: float = 1.0) -> str | None:
-    """
-    Reads characters from the terminal until the specified terminator is received
-    or the timeout expires, using a non-blocking select loop.
-    """
-    fd = _in_stream().fileno()
-
-    # 1. Save and set terminal mode
-    old_settings = termios.tcgetattr(fd)
-    try:
-        # Set to cbreak mode (raw-like, but includes signal processing)
-        tty.setcbreak(fd)
-
-        response = ""
-        for _ in range(10):
-            ch = os.read(fd, 1).decode(_in_stream().encoding)
-            response += ch
-            if ch == terminator:
-                return response
-    finally:
-        # 3. Restore terminal settings
-        _restore_cooked(fd, old_settings)
-
-
 # Regex for DSR reply: ESC [ <row> ; <col> R
 DSR_CURPOS_RE = re.compile(r"\x1b\[(\d+);(\d+)R")
 
 
+@_serialize_terminal_query
 def get_dsr(mode="curpos", timeout: float = 1.0) -> tuple[int, int] | str:
     """
     Query the terminal for cursor position (DSR) and return the response string.
@@ -350,18 +367,9 @@ def get_dsr(mode="curpos", timeout: float = 1.0) -> tuple[int, int] | str:
     else:
         raise ValueError
 
-    # Hold lock only for setup/teardown, not during the full DSR exchange
-    with _current_stream_lock:
-        drain_stream_to_queue(_in_stream(), _queue())
-        fd = _in_stream().fileno()
-        old_settings = termios.tcgetattr(fd)
-
-    try:
-        if not _in_raw_session():
-            _enter_raw(fd)
+    buffer = ""
+    with _terminal_query_session() as fd:
         _write_current_output_stream(f"{ESC}[{code}n", flush=True)
-
-        buffer = ""
         encoding = _in_stream().encoding or "utf-8"
 
         # Use select() for real timeout instead of fixed byte count.
@@ -384,31 +392,22 @@ def get_dsr(mode="curpos", timeout: float = 1.0) -> tuple[int, int] | str:
                     break
             deadline_loops -= 1
 
-        if mode == "curpos":
-            match = DSR_CURPOS_RE.search(buffer)
-            if match:
-                row, col = map(int, match.groups())
-                start, end = match.span()
-                leftover = buffer[:start] + buffer[end:]
-                # Keys read alongside the reply were typed after anything already queued
-                # (drain_stream_to_queue ran first), so they go to the back, in order.
-                with _input_queue_lock:
-                    _queue().extend(leftover)
-                return (row, col)
-            # No reply: the bytes read are typed input. Keep them, after the queued keys.
+    if mode == "curpos":
+        match = DSR_CURPOS_RE.search(buffer)
+        if match:
+            row, col = map(int, match.groups())
+            start, end = match.span()
+            leftover = buffer[:start] + buffer[end:]
+            # Keys read alongside the reply were typed after anything already queued
+            # (drain_stream_to_queue ran first), so they go to the back, in order.
             with _input_queue_lock:
-                _queue().extend(buffer)
-            raise TimeoutError(
-                f"DSR response not received in {timeout}s: {buffer!r}"
-            )
-        return buffer
-    finally:
-        _restore_cooked(fd, old_settings)
-
-
-##    write_current_output_stream(f"{CSI}{code}n", flush=True)
-##    _out_stream().flush()
-##    return _read_terminal_response(terminator)
+                _queue().extend(leftover)
+            return (row, col)
+        # No reply: the bytes read are typed input. Keep them, after the queued keys.
+        with _input_queue_lock:
+            _queue().extend(buffer)
+        raise TimeoutError(f"DSR response not received in {timeout}s: {buffer!r}")
+    return buffer
 
 
 #: Extra time after the timeout (or after a match) during which the tty is still read, so a
@@ -432,6 +431,7 @@ def strip_echoed_request(text: str, request: str) -> str:
     return pattern.sub("", text)
 
 
+@_serialize_terminal_query
 def query_terminal(request: str, reply_re: "re.Pattern[str]", timeout: float = 0.5,
                    discard_leftover: bool = False) -> str | None:
     """Send ``request`` to the terminal and return the first reply matching ``reply_re``.
@@ -450,16 +450,9 @@ def query_terminal(request: str, reply_re: "re.Pattern[str]", timeout: float = 0
     Returns the matched text, or None when no reply matched in time. A reply that arrives
     after the settle window is not consumed here; the caller must treat it as not received.
     """
-    with _current_stream_lock:
-        drain_stream_to_queue(_in_stream(), _queue())
-        fd = _in_stream().fileno()
-        old_settings = termios.tcgetattr(fd)
-
     buffer = ""
     match = None
-    try:
-        if not _in_raw_session():
-            _enter_raw(fd)
+    with _terminal_query_session() as fd:
         _write_current_output_stream(request, flush=True)
         encoding = _in_stream().encoding or "utf-8"
 
@@ -482,8 +475,6 @@ def query_terminal(request: str, reply_re: "re.Pattern[str]", timeout: float = 0
         # Keep reading briefly even when nothing has matched, to catch a late reply.
         if match is None:
             _read_until(time.time() + settings.get("query_settle_seconds"))
-    finally:
-        _restore_cooked(fd, old_settings)
 
     if match:
         leftover = buffer[: match.start()] + buffer[match.end() :]
@@ -535,20 +526,13 @@ def get_terminal_status():
     Response: ESC [ 0 n → OK, ESC [ 3 n → error
     """
 
-    with _current_stream_lock:
-        response = get_dsr("status")
-        if (
-            isinstance(response, str)
-            and response.startswith(CSI)
-            and response.endswith("n")
-        ):
-            part = int(response[2])
-            if part == 0:
-                return True
-            elif part == 3:
-                return False
-            else:
-                return None
+    response = get_dsr("status")
+    if not isinstance(response, str):
+        return None
+    match = re.fullmatch(re.escape(CSI) + r"(\d+)n", response)
+    if not match:
+        return None
+    return {0: True, 3: False}.get(int(match.group(1)))
 
 
 def drain_stream_to_queue(stream, queue):
@@ -713,6 +697,7 @@ def _decrqm_capable() -> bool:
     return reply is not None and reply not in _decrqm_blocked_replies()
 
 
+@_serialize_terminal_query
 def _query_mouse_modes(timeout: float = 0.5) -> dict[int, bool]:
     """Ask the terminal which mouse modes are set (DECRQM).
 
@@ -721,14 +706,8 @@ def _query_mouse_modes(timeout: float = 0.5) -> dict[int, bool]:
     """
     if not _decrqm_capable():
         return {}
-    fd = _in_stream().fileno()
-    with _current_stream_lock:
-        drain_stream_to_queue(_in_stream(), _queue())
-        old_settings = termios.tcgetattr(fd)
     replies = ""
-    try:
-        if not _in_raw_session():
-            _enter_raw(fd)
+    with _terminal_query_session() as fd:
         for mode in MOUSE_MODES:
             _write_current_output_stream(f"{CSI}?{mode}$p", flush=True)
         # Read until every mode has answered AND the terminal has gone quiet.
@@ -747,8 +726,6 @@ def _query_mouse_modes(timeout: float = 0.5) -> dict[int, bool]:
                     quiet_until = time.time() + 0.03
                 elif time.time() >= quiet_until:
                     break
-    finally:
-        _restore_cooked(fd, old_settings)
 
     _mouse_trace(f"query raw replies {replies!r}")
     # None = the terminal did not answer for this mode (unknown, not "off").
@@ -803,7 +780,15 @@ def mouse_state_push() -> dict[int, bool] | None:
     # Reset every managed mode, whatever the query said. A terminal can report a mode
     # off (or not answer) while tracking is in fact on, and then selection stays
     # blocked for the whole prompt. Resetting a mode that is already off is harmless.
-    _write_mouse_modes({mode: False for mode in MOUSE_MODES})
+    try:
+        _write_mouse_modes({mode: False for mode in MOUSE_MODES})
+    except BaseException:
+        # A partial mode reset must not be left behind if a write fails.
+        try:
+            _write_mouse_modes(saved, only_known=True)
+        except Exception:
+            pass
+        raise
     _mouse_trace("push: reset all managed modes")
     return saved
 

@@ -91,7 +91,8 @@ Reads one line with line editing. Returns the entered text. `prompt` and
 - `f1_help`: Help text (str) or callable returning it, shown on F1 (default: None)
 - `help`: Alias for `f1_help`
 - `function_key_handlers`: Dict mapping `KEY_F2`..`KEY_F12` to handlers
-- `max_len`: Maximum input length (default: 255, via `**kwargs`)
+- `max_len`: Maximum input length (default: 255, via `**kwargs`); must be a non-negative integer.
+  An overlong `oldvalue` is truncated, and a completion that would exceed the limit is ignored with a beep.
 - `max_width`: Width of the visible text window (default: `terminal.columns()`, via `**kwargs`).
   The window is what is left of the row after the prompt and the INS/OVR indicator,
   so text never runs past the right edge. A pinned width (for example

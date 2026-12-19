@@ -7,7 +7,6 @@ in order. Keys already queued stay where they were.
 
 import importlib
 import os
-import pty
 import threading
 import time
 
@@ -17,28 +16,12 @@ common = importlib.import_module("bbsengine6.io.common")
 
 
 @pytest.fixture
-def pty_input(monkeypatch):
-    master, slave = pty.openpty()
-    rs = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
-    ws = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
-    saved_in, saved_out = common._current_input_stream, common._current_output_stream
-    common.set_input_stream(rs)
-    common.set_output_stream(ws)
-    queue = common._queue()
-    saved_queue = list(queue)
-    queue.clear()
+def pty_input(io_pty):
+    master, slave = io_pty.master, io_pty.slave
     # Discard bytes left in the tty by an earlier test, so each test starts empty.
     import termios
     termios.tcflush(slave, termios.TCIFLUSH)
     yield master
-    queue.clear()
-    queue.extend(saved_queue)
-    common.set_input_stream(saved_in)
-    common.set_output_stream(saved_out)
-    rs.close()
-    ws.close()
-    os.close(master)
-    os.close(slave)
 
 
 def _reply_after(master, pieces, delay=0.05):

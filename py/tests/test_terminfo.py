@@ -173,6 +173,27 @@ def test_terminfo_dirs_without_empty_entry_skips_system(monkeypatch, tmp_path):
     assert "/usr/share/terminfo" not in dirs
 
 
+def test_home_terminfo_precedes_terminfo_dirs(monkeypatch, tmp_path):
+    name = "precedencecheck"
+    home = tmp_path / "home"
+    dirs = tmp_path / "dirs"
+    home_entry = home / ".terminfo" / "p" / name
+    dirs_entry = dirs / "p" / name
+    home_entry.parent.mkdir(parents=True)
+    dirs_entry.parent.mkdir(parents=True)
+    home_entry.write_bytes(_minimal_entry(nums=[(0, 111)]))
+    dirs_entry.write_bytes(_minimal_entry(nums=[(0, 222)]))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("TERMINFO", raising=False)
+    monkeypatch.setenv("TERMINFO_DIRS", str(dirs))
+    ti._cache.pop(name, None)
+    ti._entry_cache.pop(name, None)
+
+    info = ti.load(name)
+    assert info.path == home_entry
+    assert info.nums["cols"] == 111
+
+
 # ---------------------------------------------------------------------------
 # Parsing errors
 # ---------------------------------------------------------------------------

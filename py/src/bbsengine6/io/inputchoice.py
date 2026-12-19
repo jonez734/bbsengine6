@@ -44,7 +44,13 @@ def inputchoice(
     options = options.upper()
     # echo(f"bbsengine.io.input.100: {options=} {rewriteprompt=}", level="debug")
     if rewriteprompt is True:
-        prompt = f"{{var:promptcolor}}{prompt} [{{var:optioncolor}}{options.replace(default, f'({default})')}{{var:promptcolor}}]: {{var:inputcolor}}"
+        marked_options = (
+            options.replace(default, f"({default})") if default else options
+        )
+        prompt = (
+            f"{{var:promptcolor}}{prompt} [{{var:optioncolor}}{marked_options}"
+            f"{{var:promptcolor}}]: {{var:inputcolor}}"
+        )
     #  options = "".join(sorted(options))
 
     echo(prompt, end="", flush=True)

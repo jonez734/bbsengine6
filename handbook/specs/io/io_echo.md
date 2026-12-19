@@ -178,7 +178,9 @@ structural wrappers provide layout, and unsupported tags are displayed as
 text. Markdown mode cannot be combined with `raw=True` or `literal=True`.
 
 `echo(..., literal=True)` displays text literally without interpreting brace
-commands, runtime variables, or emoji aliases. `raw=True` remains the legacy
+commands, runtime variables, or emoji aliases. C0/C1 controls other than line feed
+are rendered as visible control pictures/text, not sent as terminal commands.
+`raw=True` remains the legacy
 raw-token output mode. This distinction allows editors to show source such as
 `{red}`, `:smile:`, and `**bold**` without interpreting it.
 

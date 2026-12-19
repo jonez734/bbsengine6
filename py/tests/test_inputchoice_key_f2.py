@@ -138,6 +138,19 @@ class TestInputChoiceKeyF2:
                 assert "args" in received_kwargs
                 assert received_kwargs["args"].loginid == "testuser"
 
+    def test_rewrite_prompt_with_empty_default_does_not_mark_every_boundary(self):
+        import importlib
+
+        module = importlib.import_module("bbsengine6.io.inputchoice")
+        shown = []
+        with patch.object(module, "echo", side_effect=lambda text="", **_kw: shown.append(text)):
+            with patch.object(module, "getch", return_value="A"):
+                assert module.inputchoice(
+                    "Choice:", "ABC", default="", rewriteprompt=True
+                ) == "A"
+        assert "()A()B()C()" not in shown[0]
+        assert "ABC" in shown[0]
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

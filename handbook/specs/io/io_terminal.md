@@ -2,7 +2,8 @@
 
 ## Overview
 
-`terminal.py` reports the terminal's size and sets the window title.
+`terminal.py` reports the terminal's size, sets the window title, and provides
+shared display-cell text layout helpers for terminal renderers.
 
 ## Dependencies
 
@@ -51,9 +52,47 @@ Returns the terminal height in lines (`size().lines`). Not capped.
 ### `title(t: str) -> None`
 
 Sets the window title with `OSC 0 ; t ST`, written to the current output stream.
+C0 and C1 control characters are removed from the title payload so a caller cannot
+terminate the OSC early or append another terminal command.
 
 Use this to set the title. `echo("{settitle:...}")` is not a command: it writes the
 text as-is (see `io_echo.md`).
+
+---
+
+## Display-cell text helpers
+
+The following helpers use a dependency-free width model: combining marks occupy
+zero cells, East Asian wide/full-width characters occupy two cells, ordinary
+characters occupy one cell, and tabs advance to the next tab stop. This model
+measures code points; it is not a full grapheme-cluster or terminal-specific
+`wcwidth` implementation.
+
+### `char_width(char: str, column: int, tab_size: int = 8) -> int`
+
+Return the number of cells occupied by one character at a zero-based column.
+`char` must contain exactly one character and `tab_size` must be positive.
+
+### `display_width(text: str, start_column: int = 0, tab_size: int = 8) -> int`
+
+Return the number of cells in `text`. Tab stops are measured from
+`start_column`, so the returned width is relative to that starting column.
+
+### `expand_tabs(text: str, start_column: int = 0, tab_size: int = 8) -> str`
+
+Replace tabs with spaces at the configured tab stops. The starting column
+affects tab expansion but is not included in the returned text.
+
+### `slice_cells(text: str, offset: int, width: int, tab_size: int = 8) -> str`
+
+Return a zero-based cell slice, padded on the right to `width`. Tabs in the
+result are spaces. A slice that begins partway through a wide character emits a
+space for the visible part rather than splitting the character; a wide
+character that cannot fit at the right edge is clipped and the remainder is
+padded.
+
+These helpers are shared by the visual editor, its buffer wrapping, and
+`io.markdown` rendering.
 
 ---
 
@@ -199,8 +238,9 @@ query_cap(name, timeout=None)                 # value, True, False, or None
 `query_cap(name)` asks the running terminal for any capability by name over XTGETTCAP. It returns
 the value as a str when the terminal gives one, `True` when the capability is present with no value,
 `False` when the terminal says it is absent, and `None` when it does not answer for that name in
-time. A reply for a different name is not the answer, so it gives `None`. `xtgettcap_request` raises
-`ValueError` for a name that is empty or not printable ASCII.
+time. A nameless `DCS 0 + r ST` is the protocol's negative response to the outstanding request.
+A reply naming a different capability is not the answer, so it gives `None`. `xtgettcap_request`
+raises `ValueError` for a name that is empty or not printable ASCII.
 
 For a static lookup (no terminal round trip), use terminfo instead:
 `terminfo.load(term).get(cap)`. terminfo honours `$TERMINFO` first, then `~/.terminfo`,

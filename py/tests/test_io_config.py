@@ -53,7 +53,7 @@ def test_unknown_key_is_rejected_and_nothing_changes():
 
 @pytest.mark.parametrize("key", ["query_settle_seconds", "esc_tail_wait_seconds",
                                  "inputstring_getch_timeout_seconds"])
-@pytest.mark.parametrize("bad", [0, -0.1, "0.2", True])
+@pytest.mark.parametrize("bad", [0, -0.1, "0.2", True, float("nan"), float("inf"), -float("inf")])
 def test_bad_timing_is_rejected(key, bad):
     with pytest.raises(ValueError):
         settings.configure({key: bad})

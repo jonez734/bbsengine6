@@ -6,7 +6,6 @@ read on its own, as typing is.
 
 import importlib
 import os
-import pty
 import threading
 import time
 
@@ -19,13 +18,8 @@ echo_mod = importlib.import_module("bbsengine6.io.echo")
 
 
 @pytest.fixture
-def term(monkeypatch):
-    master, slave = pty.openpty()
-    rs = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
-    ws = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
-    saved_in, saved_out = common._current_input_stream, common._current_output_stream
-    common.set_input_stream(rs)
-    common.set_output_stream(ws)
+def term(io_pty, monkeypatch):
+    master = io_pty.master
     monkeypatch.setattr(inp, "get_cursor_position", lambda timeout=1.0: (1, 1))
     # The bottom bar's {savecursor} asks echo for the cursor too; answer it the same way.
     monkeypatch.setattr(echo_mod, "get_cursor_position", lambda timeout=1.0: (1, 1))
@@ -39,12 +33,6 @@ def term(monkeypatch):
         return call()
 
     yield run
-    common.set_input_stream(saved_in)
-    common.set_output_stream(saved_out)
-    rs.close()
-    ws.close()
-    os.close(master)
-    os.close(slave)
 
 
 # --- noneok ---------------------------------------------------------------
@@ -91,6 +79,46 @@ def test_filter_is_not_applied_while_typing(term):
     assert term([b"-", b"1", b"\r"], lambda: inp.inputstring("> ", filter=r"^-?\d+$")) == "-1"
 
 
+def test_filter_requires_the_entire_buffer_to_match(monkeypatch):
+    monkeypatch.setattr(inp, "echo", lambda *_args, **_kwargs: None)
+    result = inp.handle_key_enter(
+        "abc123xyz",
+        9,
+        0,
+        80,
+        verify=None,
+        args=None,
+        prompt="> ",
+        mask=None,
+        start_row=1,
+        start_col=1,
+        input_col_start=3,
+        noneok=True,
+        filter_pattern=r"\d+",
+    )
+    assert result[3] is False
+
+
+def test_shared_delete_helper_preserves_beep_policy(monkeypatch):
+    calls = []
+    monkeypatch.setattr(inp, "echo", lambda *args, **kwargs: calls.append(args))
+
+    assert inp._delete_at_cursor("abc", 1, 0, beep_on_error=False) == ("ac", 1, 0)
+    assert inp._delete_at_cursor("abc", 3, 0, beep_on_error=False) == ("abc", 3, 0)
+    assert calls == []
+    assert inp._delete_at_cursor("abc", 3, 0, beep_on_error=True) == ("abc", 3, 0)
+    assert calls == [("{bell}",)]
+
+
+def test_shared_page_helper_accepts_configured_page_size():
+    assert inp._move_page(
+        "0123456789", 7, 5, 4, pagesize=3, forward=False
+    ) == ("0123456789", 4, 4)
+    assert inp._move_page(
+        "0123456789", 3, 0, 4, pagesize=3, forward=True
+    ) == ("0123456789", 6, 3)
+
+
 # --- inputinteger uses both -----------------------------------------------
 
 def test_inputinteger_drops_letters(term):
@@ -100,3 +128,7 @@ def test_inputinteger_drops_letters(term):
 def test_inputinteger_rejects_leading_zero_then_accepts(term):
     assert term([b"007", b"\r", b"\x7f", b"\x7f", b"\x7f", b"42", b"\r"],
                 lambda: ii.inputinteger("n> ")) == 42
+
+
+def test_inputinteger_accepts_documented_trailing_comma(term):
+    assert term([b"12,", b"\r"], lambda: ii.inputinteger("n> ")) == 12

@@ -8,10 +8,10 @@ it answers DECRQM queries (CSI ? mode $ p) and records every mode set/reset
 
 import importlib
 import os
-import pty
 import re
 import threading
 import time
+import termios
 
 import pytest
 
@@ -89,15 +89,8 @@ def mouse_log(fake):
 
 
 @pytest.fixture
-def terminal(monkeypatch):
-    master, slave = pty.openpty()
-    stream = os.fdopen(slave, "r", buffering=1, encoding="utf-8")
-    saved_stream = common._current_input_stream
-    saved_out = common._current_output_stream
-    # Writes (mouse modes, redraws) must reach the same pty the fake reads.
-    out = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
-    common.set_input_stream(stream)
-    common.set_output_stream(out)
+def terminal(io_pty, monkeypatch):
+    master = io_pty.master
     # The fake answers DECRQM, so it stands in for a terminal on the DECRQM list: its DA1 reply
     # is one of the listed replies.
     monkeypatch.setattr(common, "_decrqm_da1_reply", lambda: "\x1b[?61;1;21;22;28c")
@@ -119,11 +112,6 @@ def terminal(monkeypatch):
     if "fake" in holder:
         holder["fake"].stop()
     common.MOUSE_STATE_MANAGED = saved_flag
-    common.set_input_stream(saved_stream)
-    common.set_output_stream(saved_out)
-    out.close()
-    stream.close()
-    os.close(master)
 
 
 def _feed(master, data: bytes):
@@ -170,6 +158,81 @@ def test_mouse_state_restored_when_body_raises(terminal):
     for action, mode in fake.log:
         final[mode] = action == "set"
     assert final.get(1000) is True, "mouse 1000 must be restored after an exception"
+
+
+def test_raw_session_ends_if_mouse_setup_raises(terminal, monkeypatch):
+    terminal({1000: False, 1002: False, 1003: False, 1006: False})
+    ended = []
+    original_end = inp.end_raw_session
+
+    def fail_push():
+        raise RuntimeError("mouse setup failed")
+
+    def end_raw():
+        ended.append(True)
+        original_end()
+
+    monkeypatch.setattr(inp, "mouse_state_push", fail_push)
+    monkeypatch.setattr(inp, "end_raw_session", end_raw)
+    with pytest.raises(RuntimeError, match="mouse setup failed"):
+        inp.inputstring("> ")
+    assert ended == [True]
+
+
+def test_raw_session_ends_if_mouse_restore_raises(terminal, monkeypatch):
+    terminal({1000: False, 1002: False, 1003: False, 1006: False})
+    ended = []
+    original_end = inp.end_raw_session
+
+    def fail_pop(_saved):
+        raise RuntimeError("mouse restore failed")
+
+    def end_raw():
+        ended.append(True)
+        original_end()
+
+    monkeypatch.setattr(inp, "mouse_state_push", lambda: {1000: False})
+    monkeypatch.setattr(inp, "mouse_state_pop", fail_pop)
+    monkeypatch.setattr(inp, "end_raw_session", end_raw)
+    monkeypatch.setattr(inp, "_inputstring_body", lambda *_args, **_kwargs: "ok")
+    with pytest.raises(RuntimeError, match="mouse restore failed"):
+        inp.inputstring("> ")
+    assert ended == [True]
+
+
+def test_begin_raw_session_restores_tty_if_setup_raises(terminal, monkeypatch):
+    terminal({1000: False, 1002: False, 1003: False, 1006: False})
+    common.end_raw_session()
+    fd = common._in_stream().fileno()
+    before = termios.tcgetattr(fd)
+
+    def fail_enter(_fd):
+        raise RuntimeError("raw setup failed")
+
+    monkeypatch.setattr(common, "_enter_raw", fail_enter)
+    with pytest.raises(RuntimeError, match="raw setup failed"):
+        common.begin_raw_session()
+
+    assert termios.tcgetattr(fd) == before
+    assert common._session_raw_fd is None
+
+
+def test_mouse_state_push_rolls_back_partial_mode_reset(monkeypatch):
+    saved = {1000: True, 1002: False, 1003: None, 1006: True}
+    calls = []
+
+    def write_modes(state, only_known=False):
+        calls.append((state, only_known))
+        if len(calls) == 1:
+            raise OSError("simulated partial write")
+
+    monkeypatch.setattr(common, "_query_mouse_modes", lambda: saved)
+    monkeypatch.setattr(common, "_write_mouse_modes", write_modes)
+    with pytest.raises(OSError, match="partial write"):
+        common.mouse_state_push()
+
+    assert calls[0][1] is False
+    assert calls[1] == (saved, True)
 
 
 def test_missing_decrqm_reply_leaves_modes_untouched(terminal):

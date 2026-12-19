@@ -150,7 +150,7 @@ from .common import (
     drain_stream_to_queue,
 )
 from .echo import echo, echo_traceback
-from . import settings
+from . import settings, terminal
 from .util import logentry
 from .keymap import KEY_MAP
 from .const import ESC, ETX, EOF
@@ -731,10 +731,8 @@ def _show_pending_notifications(moniker: str) -> None:
 #    return _current_input_stream.read(1)
 
 
-#: A terminal's device-attributes reply: ESC [ ? digits/; c (DA1) or ESC [ > digits/; c (DA2).
-#: These answer a query the program sent (see terminal.probe_da), so they are never keys. A
-#: reply that arrives after its query has been abandoned is discarded here, not typed.
-_DA_REPLY_SEQ_RE = re.compile(r"\x1b\[[?>][0-9;]*c")
+# Keep the reader's historical private names as aliases to terminal's protocol grammar.
+_DA_REPLY_SEQ_RE = terminal.ANY_DA_REPLY_RE
 
 
 def is_da_reply(sequence: str) -> bool:
@@ -766,8 +764,9 @@ def resolve_escape_sequence(sequence: str, debug: bool = False) -> str | None:
 
 
 
-#: XTGETTCAP reply body after "ESC P": 0 or 1, "+r", hex name, optional "=hex", then ST.
-_XTGETTCAP_TAIL_RE = re.compile(r"[01]\+r[0-9A-Fa-f]+(?:=[0-9A-Fa-f]*)?\x1b\\")
+# XTGETTCAP full-body and partial-prefix grammars are owned by terminal.py.
+_XTGETTCAP_TAIL_RE = terminal.XTGETTCAP_REPLY_BODY_RE
+_XTGETTCAP_PREFIX_RE = terminal.XTGETTCAP_REPLY_PREFIX_RE
 
 
 def _read_dcs_tail(deadline: float) -> str | None:
@@ -800,9 +799,6 @@ def _read_dcs_tail(deadline: float) -> str | None:
     with _input_queue_lock:
         _input_queue.extendleft(reversed(body))
     return None
-
-
-_XTGETTCAP_PREFIX_RE = re.compile(r"[01]?(\+(r([0-9A-Fa-f]+(=[0-9A-Fa-f]*)?(\x1b(\\)?)?)?)?)?")
 
 
 def _read_escape_tail() -> str:
@@ -882,6 +878,9 @@ def _read_bracketed_paste() -> str:
             if time.time() >= deadline:
                 break
             time.sleep(0.005)
+    # The queue-drain path normalizes LF to CR, but bytes read directly here
+    # (when a paste body is split across reads) must follow the same rule.
+    body = body.replace("\r\n", "\r").replace("\n", "\r")
     return "PASTE:" + body
 
 
@@ -1056,7 +1055,12 @@ def _proc_char(
     return processed
 
 
-def _getch_core(
+@dataclass(frozen=True)
+class _RetryRead:
+    timeout: float
+
+
+def _getch_core_once(
     reader: "Callable[[], str]",
     source_func: str,
     pending: "Callable[[], str | None] | None" = None,
@@ -1066,7 +1070,7 @@ def _getch_core(
     check_notifications: bool = True,
     idle: "Callable[[], None] | None" = None,
     **kwargs,
-) -> str | None:
+) -> str | None | _RetryRead:
     """Shared wait/tty/notification/dispatch logic for getch_str and getch_utf8.
 
     reader() returns the next raw character (already decoded) and raises
@@ -1143,18 +1147,26 @@ def _getch_core(
         with _current_stream_lock:
             try:
                 _common._enter_raw(fd)
-            except Exception:
+            except BaseException:
                 _restore_cooked(fd, old_settings)
+                _restore_tty()
                 raise
 
     # The pre-wait notification check runs with the tty already raw. A key sent while the check is
     # slow (a database read) is then available to the wait below, instead of sitting in a cooked line
     # buffer until a newline arrives.
     if check_notifications and moniker:
-        has_notifications, notification_count = _check_notifications(moniker, **_check_kwargs(kwargs))
-        _emit_bell_for(_bell_baseline, moniker, notification_count)
-        if has_notifications:
-            _update_bottombar_on_notification()
+        try:
+            has_notifications, notification_count = _check_notifications(
+                moniker, **_check_kwargs(kwargs)
+            )
+            _emit_bell_for(_bell_baseline, moniker, notification_count)
+            if has_notifications:
+                _update_bottombar_on_notification()
+        except BaseException:
+            # Raw mode was entered before the main read-loop try/finally.
+            _restore_tty()
+            raise
 
     try:
         # 2. Wait for input using wall-clock timeout for accuracy
@@ -1204,8 +1216,10 @@ def _getch_core(
             with _current_stream_lock:
                 drain_stream_to_queue(_common._current_input_stream, _input_queue)
                 _common.discard_da_replies()
-            if _input_queue:
-                return _getch_from_queue(debug=debug, fire_events=fire_events, source_func=source_func)
+                if _input_queue:
+                    return _getch_from_queue(
+                        debug=debug, fire_events=fire_events, source_func=source_func
+                    )
             ready, _, _ = select.select(
                 [_common._current_input_stream, wake_fd], [], [], wait_for
             )
@@ -1235,50 +1249,78 @@ def _getch_core(
             continue
 
         # Input is available - acquire lock for reading and processing
+        retry_timeout = None
         with _current_stream_lock:
             # 3. Set Non-Blocking I/O for escape sequence reading
             old_flags = fcntl.fcntl(fd, fcntl.F_GETFL)
-            fcntl.fcntl(fd, fcntl.F_SETFL, old_flags | os.O_NONBLOCK)
+            try:
+                fcntl.fcntl(fd, fcntl.F_SETFL, old_flags | os.O_NONBLOCK)
 
-            # Take everything the stream has (a split escape sequence arrives in
-            # pieces) into the ordered queue, then consume one key from it.
-            drain_stream_to_queue(_common._current_input_stream, _input_queue)
-            discarded = _common.discard_da_replies()
-            if not _input_queue:
-                if old_flags is not None:
-                    fcntl.fcntl(fd, fcntl.F_SETFL, old_flags)
-                _restore_cooked(fd, old_settings)
-                if discarded:
-                    # Only a stale DA reply was read. That is not a key, so wait again with
-                    # the time left. The recursive call returns None only on a real timeout.
-                    left = None if timeout is None else timeout - (time.time() - start_time)
-                    if left is None or left > 0:
-                        return _getch_core(
-                            reader,
-                            source_func,
-                            pending=pending,
-                            timeout=left if left is not None else 1.0,
-                            debug=debug,
-                            fire_events=fire_events,
-                            check_notifications=check_notifications,
-                            idle=idle,
-                            **kwargs,
+                # Take everything the stream has (a split escape sequence arrives
+                # in pieces) into the ordered queue, then consume one key from it.
+                drain_stream_to_queue(_common._current_input_stream, _input_queue)
+                discarded = _common.discard_da_replies()
+                if not _input_queue:
+                    _restore_cooked(fd, old_settings)
+                    if discarded:
+                        # Retry after releasing the stream lock. Preserve the old
+                        # timeout behavior without recursively reacquiring it.
+                        left = (
+                            None
+                            if timeout is None
+                            else timeout - (time.time() - start_time)
                         )
-                return None
-
-            result = _getch_from_queue(
-                debug=debug, fire_events=fire_events, source_func=source_func
-            )
-
-            # Restore flags and terminal settings before releasing lock
-            if old_flags is not None:
+                        if left is None or left > 0:
+                            retry_timeout = 1.0 if left is None else left
+                        else:
+                            return None
+                    else:
+                        return None
+                else:
+                    result = _getch_from_queue(
+                        debug=debug, fire_events=fire_events, source_func=source_func
+                    )
+                    _restore_cooked(fd, old_settings)
+                    return result
+            finally:
+                # _restore_tty() restores termios state, not descriptor flags.
                 fcntl.fcntl(fd, fcntl.F_SETFL, old_flags)
-            _restore_cooked(fd, old_settings)
 
-            return result
+        if retry_timeout is not None:
+            # The caller retries after this call releases the stream lock.
+            return _RetryRead(retry_timeout)
 
     finally:
         _restore_tty()
+
+
+def _getch_core(
+    reader: "Callable[[], str]",
+    source_func: str,
+    pending: "Callable[[], str | None] | None" = None,
+    timeout: float = 1.0,
+    debug: bool = False,
+    fire_events: bool = True,
+    check_notifications: bool = True,
+    idle: "Callable[[], None] | None" = None,
+    **kwargs,
+) -> str | None:
+    """Retry reads iteratively when a non-key terminal reply was discarded."""
+    while True:
+        result = _getch_core_once(
+            reader,
+            source_func,
+            pending=pending,
+            timeout=timeout,
+            debug=debug,
+            fire_events=fire_events,
+            check_notifications=check_notifications,
+            idle=idle,
+            **kwargs,
+        )
+        if not isinstance(result, _RetryRead):
+            return result
+        timeout = result.timeout
 
 
 

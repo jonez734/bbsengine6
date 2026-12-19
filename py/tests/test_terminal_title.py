@@ -15,7 +15,7 @@ class TestTerminalTitle:
     def test_title_uses_st_terminator(self):
         """Test that title() uses ECMA-48 ST terminator instead of BEL"""
         captured = io.StringIO()
-        old_stream = common._current_output_stream
+        old_stream = common._interaction().output_stream
         common.set_output_stream(captured)
 
         try:
@@ -33,7 +33,7 @@ class TestTerminalTitle:
     def test_title_format(self):
         """Test that title() produces correct OSC sequence"""
         captured = io.StringIO()
-        old_stream = common._current_output_stream
+        old_stream = common._interaction().output_stream
         common.set_output_stream(captured)
 
         try:
@@ -47,7 +47,7 @@ class TestTerminalTitle:
     def test_title_with_special_chars(self):
         """Test title() handles special characters correctly"""
         captured = io.StringIO()
-        old_stream = common._current_output_stream
+        old_stream = common._interaction().output_stream
         common.set_output_stream(captured)
 
         try:
@@ -60,13 +60,23 @@ class TestTerminalTitle:
     def test_title_empty_string(self):
         """Test title() with empty string"""
         captured = io.StringIO()
-        old_stream = common._current_output_stream
+        old_stream = common._interaction().output_stream
         common.set_output_stream(captured)
 
         try:
             terminal.title("")
             output = captured.getvalue()
             assert "\x1b]0;\x1b\\" == output
+        finally:
+            common.set_output_stream(old_stream)
+
+    def test_title_removes_terminal_control_characters(self):
+        captured = io.StringIO()
+        old_stream = common._interaction().output_stream
+        common.set_output_stream(captured)
+        try:
+            terminal.title("safe\x1b]52;c;payload\x07\nname")
+            assert captured.getvalue() == "\x1b]0;safe]52;c;payloadname\x1b\\"
         finally:
             common.set_output_stream(old_stream)
 

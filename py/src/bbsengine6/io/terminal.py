@@ -1,8 +1,9 @@
-from .const import FALLBACK_TERMINAL_WIDTH, OSC, ST
-
 import os
 import re
 import shutil
+import unicodedata
+
+from .const import FALLBACK_TERMINAL_WIDTH, OSC, ST
 
 MAX_WIDTH = 120
 
@@ -43,11 +44,112 @@ def lines():
 height = lines
 
 
+def char_width(char: str, column: int, tab_size: int = 8) -> int:
+    """Return the number of terminal cells used by one character at ``column``."""
+    if len(char) != 1:
+        raise ValueError("char_width expects exactly one character")
+    if tab_size <= 0:
+        raise ValueError("tab_size must be positive")
+    if char == "\t":
+        return tab_size - (column % tab_size)
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def display_width(text: str, start_column: int = 0, tab_size: int = 8) -> int:
+    """Return ``text``'s cell width, measuring tab stops from ``start_column``."""
+    column = start_column
+    for char in text:
+        column += char_width(char, column, tab_size)
+    return column - start_column
+
+
+def expand_tabs(text: str, start_column: int = 0, tab_size: int = 8) -> str:
+    """Replace tabs with spaces, honoring tab stops from ``start_column``."""
+    output: list[str] = []
+    column = start_column
+    for char in text:
+        width = char_width(char, column, tab_size)
+        if char == "\t":
+            output.append(" " * width)
+        else:
+            output.append(char)
+        column += width
+    return "".join(output)
+
+
+def slice_cells(text: str, offset: int, width: int, tab_size: int = 8) -> str:
+    """Return a cell-width slice, padding the right and never splitting glyphs.
+
+    ``offset`` is a zero-based terminal-cell offset. If it lands in the second
+    cell of a wide character, the first output cell is blank so following text
+    stays aligned. Tabs are expanded to spaces in the returned slice.
+    """
+    if width <= 0:
+        return ""
+    if tab_size <= 0:
+        raise ValueError("tab_size must be positive")
+
+    offset = max(0, offset)
+    end = offset + width
+    result: list[str] = []
+    column = 0
+    used = 0
+
+    for char in text:
+        char_cells = char_width(char, column, tab_size)
+        next_column = column + char_cells
+
+        if next_column <= offset:
+            column = next_column
+            continue
+
+        if char == "\t":
+            # A tab can span the left or right edge of the viewport. Emit only
+            # the visible portion, as spaces, rather than a literal tab byte.
+            visible_cells = max(0, min(next_column, end) - max(column, offset))
+            if visible_cells:
+                result.append(" " * visible_cells)
+                used += visible_cells
+            column = next_column
+            if column >= end:
+                break
+            continue
+
+        if char_cells == 0:
+            # Keep zero-width marks attached to visible text, including a mark
+            # immediately after a glyph that fills the last visible cell.
+            if column >= offset and used <= width:
+                result.append(char)
+            column = next_column
+            continue
+
+        if column < offset:
+            # The viewport starts in a wide glyph. Preserve the occupied part
+            # of its right half with spaces; never return half of the glyph.
+            visible_cells = min(next_column, end) - offset
+            if visible_cells > 0:
+                result.append(" " * visible_cells)
+                used += visible_cells
+        elif used + char_cells <= width:
+            result.append(char)
+            used += char_cells
+        else:
+            break
+
+        column = next_column
+
+    result.append(" " * max(0, width - used))
+    return "".join(result)
+
+
 def title(t: str) -> None:
-    """Set the terminal window title."""
+    """Set the terminal window title, removing C0/C1 controls from its payload."""
     from .common import write_current_output_stream
 
-    write_current_output_stream(f"{OSC}0;{t}{ST}", flush=True)
+    safe_title = "".join(char for char in t if unicodedata.category(char) != "Cc")
+    write_current_output_stream(f"{OSC}0;{safe_title}{ST}", flush=True)
 
 
 #: Fallback when neither the client TERM nor the member's stored type has a terminfo entry.
@@ -104,7 +206,8 @@ DA2_REQUEST = "\x1b[>c"
 #: Replies that count as an ANSI terminal: DA1 (ESC[?...c) or DA2 (ESC[>...c).
 DA1_REPLY_RE = re.compile(r"\x1b\[\?[0-9;]*c")
 DA2_REPLY_RE = re.compile(r"\x1b\[>[0-9;]*c")
-_ANY_DA_RE = re.compile(r"\x1b\[[?>][0-9;]*c")
+ANY_DA_REPLY_RE = re.compile(r"\x1b\[[?>][0-9;]*c")
+_ANY_DA_RE = ANY_DA_REPLY_RE  # compatibility alias
 
 
 def configure_ansi_probe(cfg) -> None:
@@ -264,10 +367,16 @@ XTGETTCAP_RGB_NAME = "524742"
 #: Request: DCS + q <hex name> ST. ST is written as ESC \ (ESC 0x5c).
 XTGETTCAP_RGB_REQUEST = f"\x1bP+q{XTGETTCAP_RGB_NAME}\x1b\\"
 
-#: Reply: DCS 1 + r <hex name> [= <hex value>] ST  (valid) or DCS 0 + r ST (invalid).
-#: Hex digits are matched case-insensitively. The name is not checked here.
-XTGETTCAP_REPLY_RE = re.compile(
-    r"\x1bP(?P<status>[01])\+r(?P<name>[0-9A-Fa-f]+)(?:=(?P<value>[0-9A-Fa-f]*))?\x1b\\"
+# Reply: DCS 1 + r <hex name> [= <hex value>] ST (valid), or DCS 0 + r ST (invalid).
+# An empty name is legal for the nameless negative reply. Hex is case-insensitive.
+_XTGETTCAP_REPLY_BODY = (
+    r"(?P<status>[01])\+r(?P<name>[0-9A-Fa-f]*)"
+    r"(?:=(?P<value>[0-9A-Fa-f]*))?\x1b\\"
+)
+XTGETTCAP_REPLY_RE = re.compile(r"\x1bP" + _XTGETTCAP_REPLY_BODY)
+XTGETTCAP_REPLY_BODY_RE = re.compile(_XTGETTCAP_REPLY_BODY)
+XTGETTCAP_REPLY_PREFIX_RE = re.compile(
+    r"[01]?(?:\+r(?:[0-9A-Fa-f]*(?:=[0-9A-Fa-f]*)?)?(?:\x1b(?:\\)?)?)?"
 )
 
 
@@ -294,11 +403,11 @@ def _unhex(text: str) -> str | None:
 def parse_xtgettcap_reply(reply):
     """Parse an XTGETTCAP reply to the RGB query.
 
-    Returns a dict with ``valid`` (bool), ``name`` (the decoded capability name), and
-    ``value`` (the decoded value string, or None when the reply has no ``=value``).
-    Name and value are hex-encoded on the wire (two digits per character), so both are
-    decoded. Returns None when ``reply`` is not an XTGETTCAP reply, or when a name or value
-    is not valid hex.
+    Returns a dict with ``valid`` (bool), ``name`` (the decoded capability name, or an
+    empty string for a nameless negative reply), and ``value`` (the decoded value string,
+    or None when the reply has no ``=value``). Name and value are hex-encoded on the wire
+    (two digits per character), so both are decoded. Returns None when ``reply`` is not an
+    XTGETTCAP reply, or when a name or value is not valid hex.
     """
     if not reply:
         return None
@@ -329,10 +438,12 @@ def query_cap(name: str, timeout=None):
     except Exception:  # no terminal
         return None
     parsed = parse_xtgettcap_reply(reply) if reply is not None else None
-    if not parsed or parsed["name"] != name:
+    if not parsed:
         return None
     if not parsed["valid"]:
-        return False
+        return False if parsed["name"] in ("", name) else None
+    if parsed["name"] != name:
+        return None
     value = parsed["value"]
     return True if value in (None, "") else value
 

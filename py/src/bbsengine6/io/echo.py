@@ -47,9 +47,11 @@ Key globals:
 # raw: original matched string
 # text: whatever is to be output by _write_token()
 
+import copy
 import os
 import re
 import threading
+import unicodedata
 from typing import Optional, Any, Dict, List, Tuple, Generator
 
 from dataclasses import dataclass, field
@@ -697,9 +699,9 @@ def _handle_curpos(token):
     y = max(1, y)
     x = max(1, x)
 
-    # update terminal state - no lock needed (local tracking only)
-    _terminal_state.cursor_row = y
-    _terminal_state.cursor_col = x
+    with _terminal_state_lock:
+        _terminal_state.cursor_row = y
+        _terminal_state.cursor_col = x
 
     # emit escape
     token.text = f"{CSI}{y};{x}H"
@@ -1344,7 +1346,13 @@ def _write_token(token: Token, flush: bool = True, stream=None):
 # echo_iter(), echo(), and echo_file()
 # ----------------------------
 def _tokenize_literal(text: str) -> Generator[Token, None, None]:
-    """Tokenize literal text without interpreting braces or emoji shortcuts."""
+    """Tokenize literal text without parsing commands or emitting C0/C1 controls."""
+    text = "".join(
+        char
+        if char == "\n" or unicodedata.category(char) != "Cc"
+        else _control_picture(char)
+        for char in text
+    )
     pos = 0
     while pos < len(text):
         if text[pos].isspace():
@@ -1360,6 +1368,16 @@ def _tokenize_literal(text: str) -> Generator[Token, None, None]:
         value = text[pos:end]
         yield Token("WORD", value=value, args=[], kwargs={}, text=value, raw=value)
         pos = end
+
+
+def _control_picture(char: str) -> str:
+    """Render a C0 control as a printable control-picture glyph."""
+    code = ord(char)
+    if 0 <= code <= 0x1F:
+        return chr(0x2400 + code)
+    if code == 0x7F:
+        return "\u2421"
+    return f"<U+{code:04X}>"
 
 
 def _is_style_only_command(token: Token) -> bool:
@@ -1641,48 +1659,35 @@ def rendered_length(text: str, **kwargs) -> int:
     This is necessary to correctly determine the cursor position for
     functions like curpos.
     """
+    session = _interaction()
+    saved_terminal_state = copy.deepcopy(_terminal_state)
+    saved_terminal_stack = copy.deepcopy(_terminal_state_stack)
+    saved_raw = session.raw
+    saved_previous_token = session.previous_token
+    saved_first_line_after_f6 = session.first_line_after_f6
     length = 0
 
-    ##    echo(f"{text=}", flush=True)
-    for token in echo_iter(text, wordwrap=False, raw=False):
-        # Get the effective repeat count, default to 1
-        repeat = int(token.repeat) if token.repeat is not None else 1
-
-        # Only count tokens that produce visible text on the terminal:
-        ##        print(f"{token=}", flush=True)
-        if token.kind == "WORD":
-            # WORD: Count visible characters.
-            # Note: If {fullwidth} is active, len(token.text) might be
-            # the number of full-width characters (e.g., to_fullwidth("A") is "\uFF21"),
-            # and it's assumed that each character in token.text is 1 column
-            # for calculation here unless double-width is explicitly handled
-            # by checking the _decdhl global, which is risky in a pure length calculation.
-            # Assuming terminal output width is what we want.
-            length += len(token.text) * repeat
-
-        elif token.kind == "EMOJI":
-            # Emojis are usually 1 or 2 columns. Assuming 1 for simplicity.
-            length += repeat
-
-        elif token.kind == "ACS_CHAR":
-            # ACS_CHAR: The actual alternate character, counts as 1 column.
-            length += repeat
-
-        # ACS_ON and ACS_OFF are control sequences, not visible - skip them
-
-        elif token.kind == "WHITESPACE":
-            # Only count spaces/tabs, ignore newlines ('\n') which don't consume horizontal space.
-            # The *actual visible width* is determined by the repeat count.
-            if token.value != "\n":
+    try:
+        for token in echo_iter(text, wordwrap=False, raw=False):
+            repeat = int(token.repeat) if token.repeat is not None else 1
+            if token.kind in ("WORD", "EMOJI"):
+                length += terminal.display_width(token.text * repeat, length)
+            elif token.kind == "ACS_CHAR":
                 length += repeat
-
-        elif token.kind == "F6":
-            # Hard newline (F6) doesn't consume horizontal space.
-            pass
-
-        # All other token kinds (COMMAND, COLOR, ATTR, UNKNOWN) are ignored
-        # as they typically represent non-printing control sequences or metadata.
-
+            elif token.kind == "WHITESPACE" and token.value != "\n":
+                length += terminal.display_width(token.text * repeat, length)
+            # F6 and all command/style/control tokens add no horizontal cells.
+    finally:
+        with _terminal_state_lock:
+            _terminal_state.__dict__.clear()
+            _terminal_state.__dict__.update(saved_terminal_state.__dict__)
+        with _terminal_state_stack_lock:
+            _terminal_state_stack[:] = saved_terminal_stack
+        with _raw_lock:
+            session.raw = saved_raw
+        with _state_lock:
+            session.previous_token = saved_previous_token
+            session.first_line_after_f6 = saved_first_line_after_f6
     return length
 
 

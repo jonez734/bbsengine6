@@ -35,9 +35,15 @@ def _parse_rgb(rgb):
     if isinstance(rgb, str) and rgb.startswith("#") and len(rgb) == 7:
         return hex_to_rgb(rgb)
     elif isinstance(rgb, (tuple, list)) and len(rgb) in (3, 4):
-        return rgb[:3]
+        return tuple(check_channel(value) for value in rgb[:3])
     else:
         raise ValueError(f"Invalid RGB spec: {rgb!r}")
+
+
+def _check_fgbg(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value not in (38, 48):
+        raise ValueError("fgbg must be 38 (foreground) or 48 (background)")
+    return value
 
 
 def darken(prefix, rgb, percentage):
@@ -46,6 +52,7 @@ def darken(prefix, rgb, percentage):
     rgb: tuple/list (r,g,b) or (r,g,b,a) with 0-255 or #RRGGBB string
     percentage: fraction 0..1
     """
+    _check_fgbg(prefix)
     if not (0.0 <= percentage <= 1.0):
         raise ValueError("percentage must be between 0.0 and 1.0")
 
@@ -60,6 +67,7 @@ def darken(prefix, rgb, percentage):
 
 def rgb(fgbg, triplet):
     """Return ANSI SGR sequence for foreground (38) or background (48). Spec can be #RRGGBB or (r,g,b)"""
+    _check_fgbg(fgbg)
     r, g, b = _parse_rgb(triplet)
     return f"{CSI}{fgbg};2;{r};{g};{b}m"
 

@@ -17,7 +17,7 @@ code is a bug in the spec; say so in the commit that fixes it.
 | `inputboolean.py` | [inputboolean.md](io_inputboolean.md) | Live. Yes/no prompt. |
 | `inputinteger.py` | [inputinteger.md](io_inputinteger.md) | Live. Integer prompt. |
 | `inputchoice.py` | [inputchoice.md](io_inputchoice.md) | Live. Choice prompt. |
-| `inputcompleter.py` | [inputcompleter.md](io_inputcompleter.md) | Live. Database-backed readline completer. **Has a known import defect; see its spec.** |
+| `inputcompleter.py` | [inputcompleter.md](io_inputcompleter.md) | Live. Database-backed readline completer; its former import defect is fixed. |
 
 ## Output
 
@@ -26,7 +26,7 @@ code is a bug in the spec; say so in the commit that fixes it.
 | `echo.py` | [echo.md](io_echo.md) | Live. Output with inline commands. |
 | `echo.py` commands | [echo_commands.md](echo_commands.md) | Live. The command vocabulary. |
 | `palette.py` | [palette.md](io_palette.md) | Live. Colour palettes. |
-| `terminal.py` | [terminal.md](io_terminal.md) | Live. Terminal size and title. |
+| `terminal.py` | [terminal.md](io_terminal.md) | Live. Terminal size, safe title, and display-cell text helpers. |
 | `settings.py` | [settings.md](io_settings.md) | Live. Timing and size settings, read from the config's `io` section. |
 
 ## Support

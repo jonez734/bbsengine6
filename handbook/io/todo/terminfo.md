@@ -25,8 +25,8 @@ capabilities for the screen code. Then wire it into the member terminal-type wor
 Search order:
 
 1. `$TERMINFO` (one directory).
-2. `$TERMINFO_DIRS` (colon-separated). An empty entry means the system default list.
-3. `~/.terminfo`.
+2. `~/.terminfo`.
+3. `$TERMINFO_DIRS` (colon-separated). An empty entry means the system default list.
 4. `/etc/terminfo`, `/lib/terminfo`, `/usr/share/terminfo`, `/usr/lib/terminfo`.
 
 In each directory, check `<c>/<name>` (the Linux layout) and `<hex(c)>/<name>` (the macOS

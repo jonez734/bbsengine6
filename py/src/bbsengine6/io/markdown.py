@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import html
 import re
-import unicodedata
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import ClassVar
 
-import markdown
+from . import terminal
 
 
 @dataclass(frozen=True)
@@ -57,20 +57,231 @@ _STYLE_TAGS = {
     "a": ("link",),
 }
 
+_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+_UNORDERED_RE = re.compile(r"^\s{0,3}([-+*])\s+(.*)$")
+_ORDERED_RE = re.compile(r"^\s{0,3}(\d+)[.)]\s+(.*)$")
+_RAW_HTML_BLOCK_RE = re.compile(r"^\s*</?[A-Za-z][^>]*>\s*$")
+_INLINE_HTML_RE = re.compile(r"</?[A-Za-z][^>]*>")
+_TABLE_CELL_SEPARATOR_RE = re.compile(r"^\s*:?-{3,}:?\s*$")
 
-def _char_width(char: str, column: int) -> int:
-    if char == "\t":
-        return 8 - column % 8
-    if unicodedata.combining(char):
-        return 0
-    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+def _find_unescaped(text: str, marker: str, start: int) -> int:
+    position = start
+    while True:
+        position = text.find(marker, position)
+        if position < 0:
+            return -1
+        backslashes = 0
+        cursor = position - 1
+        while cursor >= 0 and text[cursor] == "\\":
+            backslashes += 1
+            cursor -= 1
+        if backslashes % 2 == 0:
+            return position
+        position += len(marker)
 
 
-def _text_width(text: str, start_column: int = 0) -> int:
-    column = start_column
-    for char in text:
-        column += _char_width(char, column)
-    return column - start_column
+def _inline_markdown(text: str) -> str:
+    """Translate common inline Markdown to a small, escaped HTML subset."""
+    output: list[str] = []
+    position = 0
+    while position < len(text):
+        if text[position] == "\\" and position + 1 < len(text):
+            output.append(html.escape(text[position + 1], quote=False))
+            position += 2
+            continue
+
+        if text[position] == "`":
+            run_end = position + 1
+            while run_end < len(text) and text[run_end] == "`":
+                run_end += 1
+            marker = text[position:run_end]
+            closing = _find_unescaped(text, marker, run_end)
+            if closing >= 0:
+                code = text[run_end:closing].replace("\n", " ")
+                output.append(f"<code>{html.escape(code, quote=False)}</code>")
+                position = closing + len(marker)
+                continue
+
+        image_match = re.match(r"!\[([^\]]*)\]\(([^)]+)\)", text[position:])
+        if image_match:
+            alt, destination = image_match.groups()
+            output.append(
+                f'<img alt="{html.escape(alt, quote=True)}" '
+                f'src="{html.escape(destination.strip(), quote=True)}" />'
+            )
+            position += image_match.end()
+            continue
+
+        link_match = re.match(r"\[([^\]]+)\]\(([^)]+)\)", text[position:])
+        if link_match:
+            label, destination = link_match.groups()
+            href = destination.strip().split(None, 1)[0]
+            output.append(
+                f'<a href="{html.escape(href, quote=True)}">'
+                f"{_inline_markdown(label)}</a>"
+            )
+            position += link_match.end()
+            continue
+
+        raw_html = _INLINE_HTML_RE.match(text, position)
+        if raw_html:
+            output.append(raw_html.group(0))
+            position = raw_html.end()
+            continue
+
+        delimiter_match = None
+        for marker, tag in (
+            ("**", "strong"),
+            ("__", "strong"),
+            ("~~", "del"),
+            ("*", "em"),
+            ("_", "em"),
+        ):
+            if not text.startswith(marker, position):
+                continue
+            closing = _find_unescaped(text, marker, position + len(marker))
+            if closing > position + len(marker):
+                delimiter_match = (marker, tag, closing)
+                break
+        if delimiter_match:
+            marker, tag, closing = delimiter_match
+            content = text[position + len(marker) : closing]
+            output.append(f"<{tag}>{_inline_markdown(content)}</{tag}>")
+            position = closing + len(marker)
+            continue
+
+        output.append(html.escape(text[position], quote=False))
+        position += 1
+    return "".join(output)
+
+
+def _split_table_row(line: str) -> list[str]:
+    stripped = line.strip().strip("|")
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _markdown_to_html(text: str) -> str:
+    """Parse the supported block Markdown subset without external packages."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    blocks: list[str] = []
+    position = 0
+    while position < len(lines):
+        line = lines[position]
+        if not line.strip():
+            position += 1
+            continue
+
+        fence = _FENCE_RE.match(line)
+        if fence:
+            marker = fence.group(1)
+            position += 1
+            code_lines: list[str] = []
+            while position < len(lines) and not re.match(
+                rf"^\s{{0,3}}{re.escape(marker[0])}{{{len(marker)},}}\s*$",
+                lines[position],
+            ):
+                code_lines.append(lines[position])
+                position += 1
+            if position < len(lines):
+                position += 1
+            code = html.escape("\n".join(code_lines), quote=False)
+            blocks.append(f"<pre><code>{code}</code></pre>")
+            continue
+
+        heading = _HEADING_RE.match(line)
+        if heading:
+            level = len(heading.group(1))
+            blocks.append(f"<h{level}>{_inline_markdown(heading.group(2))}</h{level}>")
+            position += 1
+            continue
+
+        if re.match(r"^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$", line):
+            blocks.append("<hr />")
+            position += 1
+            continue
+
+        if re.match(r"^\s{0,3}> ?", line):
+            quote_lines: list[str] = []
+            while position < len(lines) and re.match(r"^\s{0,3}> ?", lines[position]):
+                quote_lines.append(re.sub(r"^\s{0,3}> ?", "", lines[position]))
+                position += 1
+            blocks.append(f"<blockquote>{_markdown_to_html(chr(10).join(quote_lines))}</blockquote>")
+            continue
+
+        unordered = _UNORDERED_RE.match(line)
+        ordered = _ORDERED_RE.match(line)
+        list_match = unordered or ordered
+        if list_match:
+            ordered_list = ordered is not None
+            tag = "ol" if ordered_list else "ul"
+            start_attr = f' start="{ordered.group(1)}"' if ordered_list else ""
+            items: list[str] = []
+            while position < len(lines):
+                match = _ORDERED_RE.match(lines[position]) if ordered_list else _UNORDERED_RE.match(lines[position])
+                if not match:
+                    break
+                items.append(f"<li>{_inline_markdown(match.group(2))}</li>")
+                position += 1
+            blocks.append(f"<{tag}{start_attr}>{''.join(items)}</{tag}>")
+            continue
+
+        if (
+            position + 1 < len(lines)
+            and "|" in line
+            and all(_TABLE_CELL_SEPARATOR_RE.match(cell) for cell in _split_table_row(lines[position + 1]))
+        ):
+            headers = _split_table_row(line)
+            position += 2
+            body_rows: list[list[str]] = []
+            while position < len(lines) and lines[position].strip() and "|" in lines[position]:
+                body_rows.append(_split_table_row(lines[position]))
+                position += 1
+            head = "<thead><tr>" + "".join(
+                f"<th>{_inline_markdown(cell)}</th>" for cell in headers
+            ) + "</tr></thead>"
+            body = "<tbody>" + "".join(
+                "<tr>" + "".join(f"<td>{_inline_markdown(cell)}</td>" for cell in row) + "</tr>"
+                for row in body_rows
+            ) + "</tbody>"
+            blocks.append(f"<table>{head}{body}</table>")
+            continue
+
+        if _RAW_HTML_BLOCK_RE.match(line):
+            raw_lines: list[str] = []
+            while position < len(lines) and lines[position].strip():
+                raw_lines.append(lines[position])
+                position += 1
+            blocks.append("\n".join(raw_lines))
+            continue
+
+        paragraph_lines: list[str] = []
+        while position < len(lines) and lines[position].strip():
+            if paragraph_lines and (
+                _FENCE_RE.match(lines[position])
+                or _HEADING_RE.match(lines[position])
+                or _UNORDERED_RE.match(lines[position])
+                or _ORDERED_RE.match(lines[position])
+                or re.match(r"^\s{0,3}> ?", lines[position])
+                or _RAW_HTML_BLOCK_RE.match(lines[position])
+            ):
+                break
+            paragraph_lines.append(lines[position])
+            position += 1
+        if not paragraph_lines:
+            # Defensive progress for a line that starts a recognized block but
+            # was not consumed above.
+            paragraph_lines.append(lines[position])
+            position += 1
+        blocks.append(f"<p>{_inline_markdown(' '.join(paragraph_lines))}</p>")
+
+    return "\n".join(blocks)
+
+
+# Backwards-compatible private names; text measurement is owned by io now.
+_char_width = terminal.char_width
+_text_width = terminal.display_width
 
 
 def _escape_echo_text(text: str) -> str:
@@ -97,6 +308,7 @@ class _TerminalMarkdownParser(HTMLParser):
         "tr",
         "ul",
         "ol",
+        "li",
         "blockquote",
     }
     _INLINE_TAGS: ClassVar[set[str]] = set(_STYLE_TAGS) | {
@@ -321,7 +533,7 @@ class _TerminalMarkdownParser(HTMLParser):
             if self.row:
                 self._break()
 
-        if tag in self._BLOCK_TAGS and tag not in ("tr", "thead", "tbody"):
+        if tag in self._BLOCK_TAGS and tag not in ("li", "tr", "thead", "tbody"):
             self._block_end()
         elif tag not in self._INLINE_TAGS and tag not in self._BLOCK_TAGS:
             self._append_text(f"</{tag}>")
@@ -365,7 +577,7 @@ def markdown_to_echo_lines(text: str, width: int | None = None) -> list[Markdown
         from . import terminal
 
         width = terminal.width()
-    html_text = markdown.markdown(text, extensions=["extra"])
+    html_text = _markdown_to_html(text)
     parser = _TerminalMarkdownParser(width=max(1, width))
     parser.feed(html_text)
     parser.close()

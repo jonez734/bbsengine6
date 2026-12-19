@@ -6,7 +6,6 @@ must not pass that moniker twice, which raised TypeError and left the key unread
 
 import importlib
 import os
-import pty
 from unittest.mock import patch
 
 import pytest
@@ -16,15 +15,8 @@ g = importlib.import_module("bbsengine6.io.getch")
 
 
 @pytest.fixture
-def pty_stream():
-    master, slave = pty.openpty()
-    stream = os.fdopen(slave, "r", buffering=1, encoding="utf-8")
-    saved = common._current_input_stream
-    common.set_input_stream(stream)
-    yield master
-    common.set_input_stream(saved)
-    stream.close()
-    os.close(master)
+def pty_stream(io_pty):
+    return io_pty.master
 
 
 @pytest.mark.unit

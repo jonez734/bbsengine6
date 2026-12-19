@@ -17,8 +17,8 @@ was configurable.
 | `inputstring_pagesize` | `10` | count | `inputstring`: characters moved by PAGE UP and PAGE DOWN. |
 | `paste_max_bytes` | `65536` | count | `getch`: characters of a paste kept; longer pastes are cut. |
 
-Seconds must be a positive number. Counts must be a positive integer. A bool, string, or zero is
-rejected.
+Seconds must be a positive finite number. Counts must be a positive integer. A bool, string, zero,
+NaN, or infinity is rejected.
 
 ## Configuration
 

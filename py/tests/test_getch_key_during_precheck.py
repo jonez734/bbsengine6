@@ -7,7 +7,6 @@ with None. The tty must be raw before the check, so the key is available to the 
 
 import importlib
 import os
-import pty
 import threading
 import time
 from unittest.mock import patch
@@ -19,15 +18,8 @@ g = importlib.import_module("bbsengine6.io.getch")
 
 
 @pytest.fixture
-def pty_stream():
-    master, slave = pty.openpty()
-    stream = os.fdopen(slave, "r", buffering=1, encoding="utf-8")
-    saved = common._current_input_stream
-    common.set_input_stream(stream)
-    yield master
-    common.set_input_stream(saved)
-    stream.close()
-    os.close(master)
+def pty_stream(io_pty):
+    return io_pty.master
 
 
 @pytest.mark.unit

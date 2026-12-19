@@ -24,6 +24,11 @@ def inputinteger(
     if buf is None or buf == "":
         return None
 
+    # The default input contract accepts one trailing comma as a separator.
+    # int() accepts trailing whitespace but not that comma.
+    if buf.endswith(","):
+        buf = buf[:-1]
+
     try:
         return int(buf)
     except ValueError:

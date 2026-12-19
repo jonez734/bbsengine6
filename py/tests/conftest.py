@@ -18,8 +18,10 @@ Function-scoped fixtures (autouse, integration only):
 
 import atexit
 import os
+import pty
 import sys
 from pathlib import Path as _Path
+from types import SimpleNamespace
 
 # Sibling projects the tests import by package name (bed, zoid6). Added from the meta-repo layout when present, the same
 # way scripts/empyre-run.sh does, so `pytest tests` works without a hand-built PYTHONPATH. No-op where they are absent.
@@ -43,6 +45,47 @@ import logging
 logger = logging.getLogger(__name__)
 
 _pools_to_close = []
+
+
+@pytest.fixture
+def io_pty():
+    """Provide paired text streams on a PTY and restore the active IO session."""
+    from bbsengine6.io import common
+
+    master, slave = pty.openpty()
+    input_stream = os.fdopen(os.dup(slave), "r", buffering=1, encoding="utf-8")
+    output_stream = os.fdopen(os.dup(slave), "w", buffering=1, encoding="utf-8")
+    interaction = common._interaction()
+    saved_input = interaction.input_stream
+    saved_output = interaction.output_stream
+    queue = interaction.input_queue
+    with common._input_queue_lock:
+        saved_queue = list(queue)
+        queue.clear()
+
+    common.set_input_stream(input_stream)
+    common.set_output_stream(output_stream)
+    try:
+        yield SimpleNamespace(
+            master=master,
+            slave=slave,
+            input_stream=input_stream,
+            output_stream=output_stream,
+        )
+    finally:
+        try:
+            common.end_raw_session()
+        finally:
+            with common._current_stream_lock:
+                interaction.input_stream = saved_input
+                interaction.output_stream = saved_output
+            with common._input_queue_lock:
+                queue.clear()
+                queue.extend(saved_queue)
+            input_stream.close()
+            output_stream.close()
+            os.close(master)
+            os.close(slave)
 
 
 def _close_test_pools():

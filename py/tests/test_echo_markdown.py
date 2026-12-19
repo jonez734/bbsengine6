@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import copy
+import importlib
+
 import pytest
 
+from bbsengine6.interaction import new_session, use_session
 from bbsengine6.io.echo import echo, setvar
 from bbsengine6.io.markdown import markdown_to_echo_lines, markdown_to_echo_markup
-from bbsengine6.interaction import new_session, use_session
+
+echo_module = importlib.import_module("bbsengine6.io.echo")
 
 
 def test_markdown_parser_formats_inline_and_block_syntax():
@@ -19,6 +24,7 @@ def test_markdown_parser_formats_inline_and_block_syntax():
     assert "{cyan}" in rendered
     assert "• first" in rendered
     assert "• second" in rendered
+    assert "</li>" not in rendered
     assert "<h1>" not in rendered
 
 
@@ -57,6 +63,37 @@ def test_echo_markdown_is_opt_in_and_literal_source_is_exact(capsys):
     source = "{red}:smile:{var:theanswer}"
     echo(source, literal=True, end="", flush=False)
     assert capsys.readouterr().out == source
+
+
+def test_literal_text_displays_terminal_controls_without_executing_them(capsys):
+    echo("\x1b[2J\x07", literal=True, end="", flush=False)
+    assert capsys.readouterr().out == "␛[2J␇"
+
+
+def test_rendered_length_uses_cells_and_restores_echo_state():
+    state = echo_module._terminal_state
+    saved_state = copy.deepcopy(state.__dict__)
+    saved_stack = copy.deepcopy(echo_module._terminal_state_stack)
+    session = echo_module._interaction()
+    saved_session = (
+        session.raw,
+        session.previous_token,
+        session.first_line_after_f6,
+    )
+
+    assert echo_module.rendered_length("界") == 2
+    assert echo_module.rendered_length("e\u0301") == 1
+    assert echo_module.rendered_length("\t") == 8
+    assert echo_module.rendered_length("x{f6}界") == 3
+    echo_module.rendered_length("{f6}x{curpos:3,4}")
+
+    assert state.__dict__ == saved_state
+    assert echo_module._terminal_state_stack == saved_stack
+    assert (
+        session.raw,
+        session.previous_token,
+        session.first_line_after_f6,
+    ) == saved_session
 
 
 def test_markdown_lines_wrap_to_requested_cell_width():

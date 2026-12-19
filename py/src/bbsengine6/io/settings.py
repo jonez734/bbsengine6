@@ -8,6 +8,7 @@ changes. Keys starting with "_" are comments.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Mapping
 
 # name: (default, kind). kind is "seconds" (positive number), "count" (positive int), or "bytes" (positive int).
@@ -38,7 +39,12 @@ def _check(name: str, value: Any) -> Any:
     if kind == "seconds":
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
             raise ValueError(f"io.{name} must be a positive number of seconds")
-        return float(value)
+        try:
+            if not math.isfinite(value):
+                raise ValueError(f"io.{name} must be finite")
+            return float(value)
+        except OverflowError as exc:
+            raise ValueError(f"io.{name} must be finite") from exc
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"io.{name} must be a positive integer")
     return value

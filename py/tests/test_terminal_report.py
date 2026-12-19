@@ -258,6 +258,23 @@ def test_query_cap_invalid_is_false(monkeypatch):
     assert terminal.query_cap("Tc") is False
 
 
+def test_query_cap_accepts_nameless_invalid_reply(monkeypatch):
+    monkeypatch.setattr(common, "query_terminal", lambda *a, **k: "\x1bP0+r\x1b\\")
+    assert terminal.query_cap("Tc") is False
+
+
+def test_terminal_status_does_not_reacquire_stream_lock(monkeypatch):
+    def fake_get_dsr(mode):
+        assert mode == "status"
+        acquired = common._current_stream_lock.acquire(timeout=0.1)
+        assert acquired, "get_terminal_status held the lock across get_dsr"
+        common._current_stream_lock.release()
+        return f"{common.CSI}0n"
+
+    monkeypatch.setattr(common, "get_dsr", fake_get_dsr)
+    assert common.get_terminal_status() is True
+
+
 def test_query_cap_silent_is_none(monkeypatch):
     monkeypatch.setattr(common, "query_terminal", lambda *a, **k: None)
     assert terminal.query_cap("Tc") is None

@@ -589,6 +589,44 @@ def handle_history_next(
     return buffer, curpos, scroll_offset
 
 
+def _delete_at_cursor(
+    buffer: str,
+    curpos: int,
+    scroll_offset: int,
+    *,
+    beep_on_error: bool,
+) -> Tuple[str, int, int]:
+    """Delete one character at the cursor, optionally beeping at end-of-buffer."""
+    if curpos >= len(buffer):
+        if beep_on_error:
+            echo("{bell}", end="", flush=True)
+        return buffer, curpos, scroll_offset
+    return buffer[:curpos] + buffer[curpos + 1 :], curpos, scroll_offset
+
+
+def _move_page(
+    buffer: str,
+    curpos: int,
+    scroll_offset: int,
+    max_width: int,
+    *,
+    pagesize: int,
+    forward: bool,
+) -> Tuple[str, int, int]:
+    """Move by a page and adjust the scroll offset to keep the cursor visible."""
+    if forward:
+        new_curpos = min(len(buffer), curpos + pagesize)
+        new_scroll = (
+            new_curpos - max_width + 1
+            if new_curpos >= scroll_offset + max_width
+            else scroll_offset
+        )
+    else:
+        new_curpos = max(0, curpos - pagesize)
+        new_scroll = new_curpos if new_curpos < scroll_offset else scroll_offset
+    return buffer, new_curpos, new_scroll
+
+
 def handle_delete(
     buffer: str, curpos: int, scroll_offset: int, max_width: int
 ) -> Tuple[str, int, int]:
@@ -596,14 +634,9 @@ def handle_delete(
 
     Gracefully no-ops if at or past end of buffer.
     """
-    if curpos >= len(buffer):
-        # At or past end - beep
-        echo("{bell}", end="", flush=True)
-        return buffer, curpos, scroll_offset
-
-    # Delete character at cursor
-    new_buffer = buffer[:curpos] + buffer[curpos + 1 :]
-    return new_buffer, curpos, scroll_offset
+    return _delete_at_cursor(
+        buffer, curpos, scroll_offset, beep_on_error=True
+    )
 
 
 def handle_insert_toggle(
@@ -622,30 +655,20 @@ def handle_pageup(
     buffer: str, curpos: int, scroll_offset: int, max_width: int
 ) -> Tuple[str, int, int]:
     """Jump cursor backwards by pagesize (PAGE UP key)."""
-    # Default pagesize of 10 - will be configurable via kwargs in main loop
-    pagesize = 10
-    new_curpos = max(0, curpos - pagesize)
-    # Adjust scroll offset to keep cursor visible
-    if new_curpos < scroll_offset:
-        new_scroll = new_curpos
-    else:
-        new_scroll = scroll_offset
-    return buffer, new_curpos, new_scroll
+    # Preserve the legacy default; inputstring's per-call handler uses its pagesize.
+    return _move_page(
+        buffer, curpos, scroll_offset, max_width, pagesize=10, forward=False
+    )
 
 
 def handle_pagedown(
     buffer: str, curpos: int, scroll_offset: int, max_width: int
 ) -> Tuple[str, int, int]:
     """Jump cursor forwards by pagesize (PAGE DOWN key)."""
-    # Default pagesize of 10 - will be configurable via kwargs in main loop
-    pagesize = 10
-    new_curpos = min(len(buffer), curpos + pagesize)
-    # Adjust scroll offset to keep cursor visible
-    if new_curpos >= scroll_offset + max_width:
-        new_scroll = new_curpos - max_width + 1
-    else:
-        new_scroll = scroll_offset
-    return buffer, new_curpos, new_scroll
+    # Preserve the legacy default; inputstring's per-call handler uses its pagesize.
+    return _move_page(
+        buffer, curpos, scroll_offset, max_width, pagesize=10, forward=True
+    )
 
 
 def handle_function_key(
@@ -704,7 +727,7 @@ def handle_key_enter(
     if (
         filter_pattern is not None
         and buffer != ""
-        and not re.search(filter_pattern, buffer)
+        and not re.fullmatch(filter_pattern, buffer)
     ):
         echo("{BEL}", end="", flush=True)
         return buffer, curpos, scroll_offset, False, True
@@ -822,7 +845,11 @@ def handle_tab_manager(
 
     if len(matches) == 1:
         word = matches[0]
-        buffer = buffer[:word_start] + word + buffer[word_end:]
+        candidate = buffer[:word_start] + word + buffer[word_end:]
+        if len(candidate) > max_len:
+            echo("{bell}", end="", flush=True)
+            return buffer, curpos, scroll_offset, matches, tab_count, start_row
+        buffer = candidate
         curpos = word_start + len(word)
 
         scroll_offset = adjust_scroll_offset(curpos, scroll_offset, max_width)
@@ -1298,12 +1325,14 @@ def inputstring(
     # Hold the tty in raw mode for the whole prompt, so keys typed between reads
     # are not echoed by the line discipline (the stray arrow-key text).
     key_depth = len(_snapshot_stack())
-    begin_raw_session()
-    saved_mouse = mouse_state_push()
-    paste_mode = bracketed_paste_on()
+    saved_mouse = None
+    paste_mode = False
     # hint_pushed = _show_accept_hint(paint=bottombar and accept_hint)  # disabled: no 'press enter' in the bottom bar
     hint_pushed = False
     try:
+        begin_raw_session()
+        saved_mouse = mouse_state_push()
+        paste_mode = bracketed_paste_on()
         return _inputstring_body(
             prompt,
             oldvalue,
@@ -1317,12 +1346,22 @@ def inputstring(
             **kwargs,
         )
     finally:
-        _hide_mode(paint=bottombar)  # remove the MODE fragment when the prompt ends
-        _hide_accept_hint(hint_pushed)  # pop the hint this call pushed, on accept or abort
-        _restore_key_snapshot(key_depth)
-        bracketed_paste_off(paste_mode)
-        mouse_state_pop(saved_mouse)
-        end_raw_session()
+        try:
+            _hide_mode(paint=bottombar)  # remove MODE if the body registered it
+        finally:
+            try:
+                _hide_accept_hint(hint_pushed)
+            finally:
+                try:
+                    _restore_key_snapshot(key_depth)
+                finally:
+                    try:
+                        bracketed_paste_off(paste_mode)
+                    finally:
+                        try:
+                            mouse_state_pop(saved_mouse)
+                        finally:
+                            end_raw_session()
 
 
 def _take_paste_burst(insert_tabs: bool = False) -> str | None:
@@ -1395,7 +1434,9 @@ def _inputstring_body(
 ) -> str:
     """Implementation of inputstring(); see inputstring() for the contract."""
 
-    max_len: int = kwargs.pop("max_len", 255)
+    max_len = kwargs.pop("max_len", 255)
+    if isinstance(max_len, bool) or not isinstance(max_len, int) or max_len < 0:
+        raise ValueError("max_len must be a non-negative integer")
     max_width: int = kwargs.pop("max_width", None) or terminal.columns()
     mask: str = kwargs.pop("mask", None)
     completer = kwargs.pop("completer", None)
@@ -1449,6 +1490,7 @@ def _inputstring_body(
         buffer = oldvalue
     else:
         buffer = str(oldvalue)
+    buffer = buffer[:max_len]
     curpos = len(buffer)
 
     scroll_offset = 0
@@ -1504,32 +1546,29 @@ def _inputstring_body(
             return "", 0, 0
 
     def delete_handler(buffer, curpos, scroll_offset, max_width):
-        if curpos >= len(buffer):
-            # At or past end - beep if enabled
-            if beep_on_error:
-                echo("{bell}", end="", flush=True)
-            return buffer, curpos, scroll_offset
-        # Delete character at cursor
-        new_buffer = buffer[:curpos] + buffer[curpos + 1 :]
-        return new_buffer, curpos, scroll_offset
+        return _delete_at_cursor(
+            buffer, curpos, scroll_offset, beep_on_error=beep_on_error
+        )
 
     def pageup_handler(buffer, curpos, scroll_offset, max_width):
-        new_curpos = max(0, curpos - pagesize)
-        # Adjust scroll offset to keep cursor visible
-        if new_curpos < scroll_offset:
-            new_scroll = new_curpos
-        else:
-            new_scroll = scroll_offset
-        return buffer, new_curpos, new_scroll
+        return _move_page(
+            buffer,
+            curpos,
+            scroll_offset,
+            max_width,
+            pagesize=pagesize,
+            forward=False,
+        )
 
     def pagedown_handler(buffer, curpos, scroll_offset, max_width):
-        new_curpos = min(len(buffer), curpos + pagesize)
-        # Adjust scroll offset to keep cursor visible
-        if new_curpos >= scroll_offset + max_width:
-            new_scroll = new_curpos - max_width + 1
-        else:
-            new_scroll = scroll_offset
-        return buffer, new_curpos, new_scroll
+        return _move_page(
+            buffer,
+            curpos,
+            scroll_offset,
+            max_width,
+            pagesize=pagesize,
+            forward=True,
+        )
 
     def insert_toggle_handler(buffer, curpos, scroll_offset, max_width):
         # INSERT key: switch between insert and overwrite. The mode is shown in the
