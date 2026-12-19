@@ -114,3 +114,27 @@ def test_filename_prompt_input_starts_after_bottom_bar_label():
         screen.wait_exit()
     finally:
         screen.close()
+
+
+def test_wrapped_partial_word_stays_visible_and_cursor_follows_it():
+    screen = Screen(VISUAL_EDITOR_PROGRAM, rows=24, cols=80)
+    text = "a" * 70 + " " + "abcdefghij"
+    try:
+        screen.pump(0.3)
+        screen.type(text, pause=0.3)
+        assert screen.wait_for("abcdefghij"), screen.text()
+
+        first_row = screen.find("a" * 50)
+        continuation_row = screen.find("abcdefghij")
+        assert first_row is not None, screen.text()
+        assert continuation_row == first_row + 1, screen.text()
+        # The continuation prefix "1a: " occupies four columns; the cursor is
+        # after all ten characters of the word.
+        assert screen.cursor() == (continuation_row, 14), screen.text()
+
+        screen.key(bytes([11]) + b"x", pause=0.3)
+        assert screen.wait_for("Modified:"), screen.text()
+        screen.key("d", pause=0.3)
+        screen.wait_exit()
+    finally:
+        screen.close()

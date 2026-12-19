@@ -148,6 +148,7 @@ fast. String level aliases (`"debug"`, `"info"`, `"warning"`,
 
 ```python
 inputpassword(prompt="password: ", *, mask="", **kwargs) -> str
+inputfilename(args, prompt: str, default: str, verify=None, **kwargs) -> Optional[str]
 ```
 
 `inputpassword` shows nothing by default: a typed password is not shown, not even as spaces or `X`
@@ -158,6 +159,33 @@ characters. `mask` is keyword-only and takes three forms:
 - `None`: the typed text itself, for accessibility. Use this only when the user needs to see the password.
 
 Any other value (a longer string) raises `ValueError`.
+
+`inputfilename()` delegates to `io.inputstring()` and provides filename-aware
+Tab completion by default:
+
+- Completion lists filesystem entries in the current directory or typed parent
+  directory. Directories are completed with a trailing path separator; hidden
+  entries are omitted for an empty component and appear when the component
+  begins with `.`.
+- Completion lookup expands environment variables wherever they occur in a
+  path and a leading tilde-user component, while preserving the spelling typed
+  by the user. For example, `$HOME/Doc` can complete to `$HOME/Documents/`.
+- After Enter, the returned path and the value passed to `verify` are expanded
+  with `os.path.expandvars()` and `os.path.expanduser()`. A result that names a
+  directory receives a trailing separator. Unknown environment variables and
+  unknown `~user` names remain unexpanded according to the Python path helpers.
+- A provided `verify` callback is called as `verify(expanded_filename, **kw)`.
+  This allows `verify_file_exists_readable()` and
+  `verify_dir_exists_writable()` to validate typed `$HOME`/`~user` paths. A
+  caller-supplied `completer=` overrides the default filesystem completer.
+- The helper never changes the process working directory.
+
+Filename completion needs the directory portion of a path even though
+`inputstring` normally passes only the `\w+` word under the cursor. The default
+filename completer opts in with `accepts_full_buffer = True`; for that
+completer only, `inputstring` also passes `full_buffer`, `word_start`, and
+`word_end`. Other completers retain their original word/`curpos` contract. See
+[`io_inputstring.md`](./io/io_inputstring.md#tab-completion).
 
 ### Range operations
 
@@ -310,6 +338,7 @@ appear in the public surface).
 | `hr()`, `heading()`, `draw_box()`, `pluralize()`, `filedisplay()` | Display formatting |
 | `datestamp()`, `timedeltastr()` | Date/time |
 | `inputpassword()` | Masked password prompt |
+| `inputfilename()` | Tab-completing filename prompt with path expansion |
 | `oxfordcomma()` | List-to-prose join |
 | `logentry()` | Syslog logging |
 | `collapserange()`, `expandrange()`, `rangestr()`, `printr()` | Range operations |

@@ -1,6 +1,6 @@
 # bbsengine6 Specifications — Index
 
-> **Status:** canonical. Updated 2026-10-15.
+> **Status:** canonical. Updated 2026-12-18.
 > This directory is the single source of truth for subsystem
 > design specs. The 2026-02-23 baseline (`architecture.md`,
 > `decisions.md`, `dependencies.md`, `flows.md`) was rewritten
@@ -65,6 +65,8 @@
   display, database creation
 - [module.md](./module.md) — `bbsengine6.module` four-function
   contract, registry, signature validation, execution lifecycle
+- [ed.md](./ed.md) — terminal editor API, key dispatch, buffer/file model,
+  visual/line modes, bottom-bar and CLI/embedded lifecycle
 - [listbox.md](./listbox.md) — TUI listbox widget
 - [blurb.md](./blurb.md) — content entity (filesystem-based)
 - [folder.md](./folder.md) — ltree-backed folder hierarchy

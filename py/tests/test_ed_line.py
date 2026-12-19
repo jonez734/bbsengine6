@@ -262,6 +262,45 @@ class TestSaveCommand:
         )
         assert result is not None
 
+    def test_save_filename_uses_util_inputfilename(self, monkeypatch):
+        from bbsengine6 import bottombar, io, util
+        from bbsengine6.ed import line as line_editor
+
+        calls = []
+        monkeypatch.setattr(io.terminal, "width", lambda: 80)
+        monkeypatch.setattr(io.terminal, "height", lambda: 15)
+        monkeypatch.setattr(io, "echo", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(bottombar, "push", lambda: None)
+        monkeypatch.setattr(bottombar, "pop", lambda: None)
+        monkeypatch.setattr(line_editor, "register_bottombar", lambda *_args: None)
+        monkeypatch.setattr(line_editor, "unregister_bottombar", lambda: None)
+        monkeypatch.setattr(line_editor, "register_common_handlers", lambda: None)
+        monkeypatch.setattr(line_editor, "unregister_common_handlers", lambda: None)
+        monkeypatch.setattr(line_editor, "save_file", lambda _state: True)
+
+        def fake_inputfilename(args, prompt, default, **kwargs):
+            calls.append((args, prompt, default, kwargs))
+            return "notes.txt"
+
+        monkeypatch.setattr(util, "inputfilename", fake_inputfilename)
+        mock_input = MockInput([".", "s", ".", "x"])
+        args = MockArgs()
+
+        result = line_editor.run(
+            args,
+            moniker="test",
+            input_func=mock_input,
+            test_mode=False,
+            standalone=False,
+        )
+
+        assert result == ""
+        assert len(calls) == 1
+        assert calls[0][:3] == (args, "Save. filename: ", "")
+        verifier = calls[0][3]["verify"]
+        assert verifier is not None
+        assert verifier("notes.txt", args=args)
+
 
 class TestReadCommand:
     """Test .r (read) command."""

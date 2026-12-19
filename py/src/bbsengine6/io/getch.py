@@ -154,7 +154,6 @@ from . import settings
 from .util import logentry
 from .keymap import KEY_MAP
 from .const import ESC, ETX, EOF
-from . import screen
 
 # Notification support
 try:
@@ -638,7 +637,11 @@ def _update_bottombar_on_notification() -> bool:
     The last status drawn is remembered, so an unchanged status is not redrawn, and a changed status
     (a new message, or a message read) is drawn again. Returns True if a redraw was performed.
     """
-    notification_status = screen.get_notification_status()
+    registry = bottombar._resolve_registry()
+    notification_status = bottombar._get_notification_status(
+        args=getattr(registry, "args", None),
+        pool=getattr(registry, "pool", None),
+    )
     with _bottombar_update_lock:
         it = _interaction()
         if notification_status == it.bottombar_status:

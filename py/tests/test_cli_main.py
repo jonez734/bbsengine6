@@ -108,6 +108,24 @@ def test_main_routes_each_mode_to_the_correct_operation():
     startup.assert_called_once()
 
 
+def test_console_subcommand_passes_every_remaining_argument_through_in_order():
+    argv = [
+        "console",
+        "--databasename",
+        "zoid6test",
+        "--databaseuser",
+        "alice",
+        "channel",
+        "--moniker",
+        "alice",
+        "list",
+    ]
+    with patch("bbsengine6.console.tui.cli", return_value=7) as console_cli:
+        assert cli.main(argv) == 7
+
+    console_cli.assert_called_once_with(argv[1:])
+
+
 def test_pyproject_declares_standard_console_script():
     pyproject = Path(__file__).parents[1].joinpath("pyproject.toml").read_text(encoding="utf-8")
 

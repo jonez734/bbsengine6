@@ -1,6 +1,6 @@
 PROJECT = bbsengine6
 OUTDIR = /srv/repo/$(PROJECT)/
-VERSION = $(shell date +%Y%m%d%H%M)
+VERSION = 20261218164342
 USER = $(shell whoami)
 
 .PHONY: all version clean stale-build test test-unit test-integration lint
@@ -9,8 +9,8 @@ all:
 
 # VERSION is the full build version (prefix plus timestamp, from scripts/next_version.sh). The default
 # is the 0.4 line; build the 0.5.1 line with: make version VERSION=$(scripts/next_version.sh 0.5.1.dev <wheels>)
-VERSION_PREFIX ?= 0.4.0.dev
-VERSION ?= $(shell date -u +%Y%m%d%H%M%S)
+VERSION_PREFIX ?= 0.6.0.dev
+VERSION ?= 20261218164342
 
 version:
 	@echo '__version__ = "$(VERSION_PREFIX)$(VERSION)"' > src/$(PROJECT)/_version.py

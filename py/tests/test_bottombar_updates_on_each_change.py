@@ -5,6 +5,8 @@ notification every later change was skipped and the bar kept the first count.
 """
 
 import importlib
+import warnings
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -22,9 +24,16 @@ def _reset_flag():
 
 def _draw(status):
     """Run one update. Returns (whether the bar was redrawn, the status it was asked to show)."""
-    with patch.object(getch.screen, "get_notification_status", return_value=status), \
+    args = object()
+    pool = object()
+    registry = SimpleNamespace(args=args, pool=pool)
+    with warnings.catch_warnings(), \
+         patch.object(getch.bottombar, "_resolve_registry", return_value=registry), \
+         patch.object(getch.bottombar, "_get_notification_status", return_value=status) as get_status, \
          patch.object(getch.bottombar, "repaint", return_value=True) as repaint:
+        warnings.simplefilter("error", DeprecationWarning)
         result = getch._update_bottombar_on_notification()
+    get_status.assert_called_once_with(args=args, pool=pool)
     shown = status if repaint.called else ""
     return result, shown
 

@@ -46,6 +46,9 @@ alter view bank.transfer owner to zoid6;
 alter sequence bank.__account_id_seq owner to zoid6;
 alter sequence bank.__transaction_id_seq owner to zoid6;
 alter sequence bank.__transfer_id_seq owner to zoid6;
+-- bed_bank_balance is SECURITY DEFINER as zoid6. Ownership transfer alone may
+-- leave an existing ACL without SELECT, so grant exactly the read it requires.
+grant select on bank.__account to zoid6;
 
 -- channel and subscribe objects (engine schema). engine.__member references
 -- __channel (createdby); deleting a member runs an internal update on __channel as

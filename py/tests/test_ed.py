@@ -2,12 +2,12 @@
 
 import pytest
 
+from bbsengine6.ed.common import buffer
 from bbsengine6.ed.common.state import (
-    Justify,
     BufferLine,
+    Justify,
     create_editor_state,
 )
-from bbsengine6.ed.common import buffer
 
 
 class TestCursorMovement:
@@ -20,14 +20,7 @@ class TestCursorMovement:
         state.cursor_y = 1
         state.cursor_x = 5
 
-        buffer.get_line = lambda s: state.buffer.lines[s.cursor_y] if 0 <= s.cursor_y < len(s.buffer.lines) else None
-
-        original_get_line = buffer.get_line
-        buffer.get_line = lambda s: state.buffer.lines[s.cursor_y] if 0 <= s.cursor_y < len(s.buffer.lines) else None
-
         state.cursor_y -= 1
-
-        buffer.get_line = original_get_line
 
         assert state.cursor_y == 0
 
@@ -331,8 +324,7 @@ class TestEdgeCases:
         line = state.buffer.lines[0]
         max_x = len(line.text.replace("{f6}", ""))
 
-        if state.cursor_x > max_x:
-            state.cursor_x = max_x
+        state.cursor_x = min(state.cursor_x, max_x)
 
         assert state.cursor_x == 2
 

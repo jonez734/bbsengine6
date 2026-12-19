@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from bbsengine6 import bottombar, io
+from bbsengine6 import bottombar, io, util
 
 from . import buffer, fileops
 from .state import BufferLine, BufferSnapshot, EditorBuffer, EditorSession, EditorState
@@ -155,6 +155,40 @@ def _prompt_text(state: EditorState, session: EditorSession | None, prompt: str)
         bottombar.pop()
 
 
+def _prompt_filename(
+    state: EditorState,
+    session: EditorSession | None,
+    prompt: str,
+    verify=None,
+) -> str | None:
+    if session is not None and session.test_mode:
+        return session.input_func() if session.input_func else None
+    if state.test_mode:
+        return None
+    try:
+        bottombar.push(left=prompt, fragments=[])
+        prompt_width = io.rendered_length(prompt)
+        bar_width = max(1, bottombar.terminal.width() - 2)
+        input_width = max(1, bar_width - prompt_width)
+        io.echo(
+            f"{{curpos:{bottombar.terminal.lines()},{prompt_width + 1}}}",
+            end="",
+            wordwrap=False,
+            flush=True,
+        )
+        inputfilename_kwargs = {"bottombar": False, "max_width": input_width}
+        if verify is not None:
+            inputfilename_kwargs["verify"] = verify
+        return util.inputfilename(
+            session.args if session is not None else None,
+            "",
+            "",
+            **inputfilename_kwargs,
+        )
+    finally:
+        bottombar.pop()
+
+
 def _prompt_key(state: EditorState, session: EditorSession | None, prompt: str) -> str | None:
     if session is not None and session.test_mode:
         return session.input_func() if session.input_func else None
@@ -186,7 +220,12 @@ def _confirm_dirty(state: EditorState, session: EditorSession | None) -> bool:
 def _save_as_needed(state: EditorState, session: EditorSession | None) -> bool:
     target = state.filepath
     if not target:
-        target = _prompt_text(state, session, "Save as: ")
+        target = _prompt_filename(
+            state,
+            session,
+            "Save as: ",
+            verify=_verify_save_directory,
+        )
         if not target:
             state.message = "Save cancelled"
             return False
@@ -203,6 +242,11 @@ def _save_as_needed(state: EditorState, session: EditorSession | None) -> bool:
     state.filepath = old_path
     state.message = f"Could not save {target}"
     return False
+
+
+def _verify_save_directory(filename: str, **kwargs) -> bool:
+    """Use util's directory verifier for a Save As destination's parent."""
+    return util.verify_dir_exists_writable(str(Path(filename).parent), **kwargs)
 
 
 def _move_left(state: EditorState, _session: EditorSession | None) -> None:
@@ -600,7 +644,7 @@ def _save(state: EditorState, session: EditorSession | None) -> None:
 
 
 def _open(state: EditorState, session: EditorSession | None) -> None:
-    target = _prompt_text(state, session, "Edit file: ")
+    target = _prompt_filename(state, session, "Edit file: ")
     if not target:
         state.message = "Open cancelled"
         return

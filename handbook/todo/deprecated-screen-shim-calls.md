@@ -13,7 +13,7 @@ The test modules that call the shim on purpose are already scoped (`test_screen.
 - [ ] `py/src/bbsengine6/editor.py:46`: `screen.setarea(...)` in the editor status line
 - [ ] `py/src/bbsengine6/menu.py:140`: `screen.setarea(...)` in the menu position line
 - [ ] `py/src/bbsengine6/menu.py:272`: `screen.setarea(...)` in the menu item line
-- [ ] `py/src/bbsengine6/io/getch.py:629`: `screen.get_notification_status()`; use `bottombar._get_notification_status` with explicit args/pool
+- [x] `py/src/bbsengine6/io/getch.py`: replaced `screen.get_notification_status()` with `bottombar._get_notification_status` and explicit args/pool
 - [ ] `py/src/bbsengine6/backend/lib.py:20`: `screen.setbottombar(left, right, **kwargs)`; check the `right` argument against `bottombar.setbottombar`
 
 ## Demo and test scripts (not library code)

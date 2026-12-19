@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 from .state import BufferLine, EditorState
 
 
@@ -53,7 +55,7 @@ def insert_char(state: EditorState, char: str, **kwargs) -> EditorState:
     if line.soft_wrap:
         state = recalculate_wrap(state, state.cursor_y)
 
-    if state.cursor_x >= state.width:
+    if _cursor_cell(state) >= _wrap_width(state, line):
         state = wrap_line(state)
 
     return state
@@ -124,19 +126,20 @@ def wrap_line(state: EditorState, **kwargs) -> EditorState:
     if line.read_only:
         return state
 
-    text = line.text
+    has_hard_return = line.text.endswith("{f6}")
+    text = _without_hard_return(line.text)
     if len(text) == 0:
         return state
 
-    width = state.width - 4
-    if width <= 0:
-        width = 80
+    width = _wrap_width(state, line)
 
     last_space = -1
-    for i in range(len(text)):
-        if text[i] == " ":
+    cell = 0
+    for i, char in enumerate(text):
+        if char == " " and cell < width:
             last_space = i
-        if i >= width:
+        cell += _char_width(char, cell)
+        if cell >= width:
             break
 
     if last_space == -1:
@@ -144,6 +147,8 @@ def wrap_line(state: EditorState, **kwargs) -> EditorState:
 
     before = text[:last_space]
     after = text[last_space + 1 :]
+    if has_hard_return:
+        after += "{f6}"
 
     line.text = before
 
@@ -160,8 +165,12 @@ def wrap_line(state: EditorState, **kwargs) -> EditorState:
     )
 
     state.buffer.lines.insert(state.cursor_y + 1, new_line)
-    state.cursor_x = 0
-    state.cursor_y += 1
+    if state.cursor_x > last_space:
+        state.cursor_y += 1
+        state.cursor_x = min(len(_without_hard_return(after)), state.cursor_x - last_space - 1)
+        state.scroll_x = 0
+    else:
+        state.cursor_x = min(state.cursor_x, len(before))
     state.modified = True
 
     return state
@@ -251,3 +260,40 @@ def recalculate_wrap(state: EditorState, line_index: int, **kwargs) -> EditorSta
 
 def _without_hard_return(text: str) -> str:
     return text.removesuffix("{f6}")
+
+
+def _char_width(char: str, column: int) -> int:
+    if char == "\t":
+        return 8 - column % 8
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def _display_width(text: str) -> int:
+    column = 0
+    for char in text:
+        column += _char_width(char, column)
+    return column
+
+
+def _wrap_width(state: EditorState, line: BufferLine | None = None) -> int:
+    """Text cells available before the rendered row reaches terminal width."""
+    if state.width <= 0:
+        return 80
+    if line is None:
+        line = get_line(state)
+    if line is not None and line.soft_wrap and line.group_id is not None:
+        prefix_width = len(str(line.group_id)) + 3
+    else:
+        prefix_width = max(3, len(str(max(1, len(state.buffer.lines)))) + 2)
+    terminal_width = state.width
+    return max(1, terminal_width - prefix_width)
+
+
+def _cursor_cell(state: EditorState) -> int:
+    line = get_line(state)
+    if line is None:
+        return 0
+    text = _without_hard_return(line.text)
+    return _display_width(text[: state.cursor_x])

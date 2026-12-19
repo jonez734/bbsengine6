@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from ..common import (
@@ -32,7 +33,7 @@ def run(
         init_screen()
     register_common_handlers()
 
-    from bbsengine6 import bottombar, io
+    from bbsengine6 import bottombar, io, util
 
     width = io.terminal.width() if not test_mode else 80
     height = io.terminal.height() if not test_mode else 15
@@ -73,6 +74,17 @@ def run(
                     return result
                 return ""
             return io.inputstring(prompt_str)
+
+        def prompt_filename(prompt_str: str = "", verify=None) -> str | None:
+            if test_mode:
+                result = get_input()
+                return result if result and result != "KEY_ENTER" else None
+            return util.inputfilename(args, prompt_str, "", verify=verify)
+
+        def verify_read_filename(filename: str, **kwargs) -> bool:
+            if not filename:
+                return True
+            return util.verify_file_exists_readable(filename, **kwargs)
 
         def prompt_integer(prompt_str: str) -> int:
             if test_mode:
@@ -129,7 +141,12 @@ def run(
 
         def do_save() -> bool:
             if state.filepath is None:
-                prompt = prompt_line("Save. filename: ")
+                prompt = prompt_filename(
+                    "Save. filename: ",
+                    verify=lambda filename, **kw: util.verify_dir_exists_writable(
+                        str(Path(filename).parent), **kw
+                    ),
+                )
                 if not prompt:
                     io.echo("Save cancelled")
                     return False
@@ -152,7 +169,9 @@ def run(
             return bool(ch and ch.lower() in ("d", "n"))
 
         def do_read() -> None:
-            prompt = prompt_line("Read. filename: ")
+            prompt = prompt_filename(
+                "Read. filename: ", verify=verify_read_filename
+            )
             if not prompt:
                 io.echo("Read cancelled")
                 return

@@ -701,10 +701,13 @@ def handle_key_enter(
     # filter: whole-buffer regex. A value that does not match is rejected like a
     # failed verify (beep and reprompt). Checked before verify, which is for the
     # caller's own rules.
-    if filter_pattern is not None and buffer != "":
-        if not re.search(filter_pattern, buffer):
-            echo("{BEL}", end="", flush=True)
-            return buffer, curpos, scroll_offset, False, True
+    if (
+        filter_pattern is not None
+        and buffer != ""
+        and not re.search(filter_pattern, buffer)
+    ):
+        echo("{BEL}", end="", flush=True)
+        return buffer, curpos, scroll_offset, False, True
 
     # No verify → accept immediately
     if not callable(verify):
@@ -767,7 +770,15 @@ def handle_tab_manager(
     # Completers should return all matches when called with empty string
     # Per the completer contract (io_inputstring.spec, Tab Completion), the
     # completer receives the word under the cursor, not the whole line.
-    matches = completer(word, curpos=curpos, **kwargs)
+    completer_kwargs = dict(kwargs)
+    completer_kwargs["curpos"] = curpos
+    if getattr(completer, "accepts_full_buffer", False):
+        completer_kwargs.update(
+            full_buffer=buffer,
+            word_start=word_start,
+            word_end=word_end,
+        )
+    matches = completer(word, **completer_kwargs)
 
     if not matches:
         echo("{bell}", end="", flush=True)

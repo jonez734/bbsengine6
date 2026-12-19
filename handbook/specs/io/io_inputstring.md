@@ -335,6 +335,10 @@ def completer(word, curpos=..., **kwargs) -> list[str]
   The word is `""` when the cursor is not on a word.
 - `curpos` is passed by keyword.
 - Additional `**kwargs` passed to `inputstring` are forwarded to the completer.
+- A completer with the attribute `accepts_full_buffer = True` additionally
+  receives `full_buffer`, `word_start`, and `word_end`. This opt-in context lets
+  filename completers resolve directory prefixes containing punctuation such
+  as `/`, `$`, or `~`; completion results still replace only the current word.
 - Returns the list of matching strings (replacement words for the word under the cursor).
 - The test script `tests/tab_complete_check.py` checks these cases on a pty.
 

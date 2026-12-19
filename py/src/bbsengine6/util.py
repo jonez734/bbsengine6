@@ -641,17 +641,128 @@ def inputpassword(prompt: str = "password: ", *, mask: Optional[str] = "", **kwa
     return io.inputstring(prompt, "", mask=mask, **kwargs)
 
 
+def _expand_inputfilename_path(path: str) -> str:
+    """Expand environment variables and a leading ``~`` in a filename."""
+    return os.path.expanduser(os.path.expandvars(path))
+
+
+def _inputfilename_matches(word: str, **kwargs: Any) -> list[str]:
+    """Return filesystem completions while retaining the user's path prefix."""
+    if not isinstance(word, str):
+        return []
+
+    expanded_word = _expand_inputfilename_path(word)
+    if (
+        word
+        and os.sep not in word
+        and word.startswith(("~", "$"))
+        and os.path.isdir(expanded_word)
+    ):
+        # Complete a standalone home/environment directory to its slash form,
+        # e.g. ``$HOME`` -> ``$HOME/``; the next Tab can list its children.
+        return [word.rstrip(os.sep) + os.sep]
+
+    if word.endswith(os.sep):
+        typed_directory, typed_name = word, ""
+    else:
+        typed_directory, typed_name = os.path.split(word)
+
+    expanded_directory = (
+        _expand_inputfilename_path(typed_directory) if typed_directory else "."
+    )
+    expanded_name = os.path.basename(_expand_inputfilename_path(typed_name))
+    display_directory = typed_directory
+    if display_directory and not display_directory.endswith(os.sep):
+        display_directory += os.sep
+
+    matches: list[str] = []
+    try:
+        with os.scandir(expanded_directory) as entries:
+            for entry in entries:
+                if not entry.name.startswith(expanded_name):
+                    continue
+                if not expanded_name and entry.name.startswith("."):
+                    continue
+                candidate = display_directory + entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=True):
+                        candidate += os.sep
+                except OSError:
+                    continue
+                matches.append(candidate)
+    except OSError:
+        return []
+    return sorted(matches)
+
+
+class _InputFilenameCompleter:
+    """Filename completer that can use path separators outside the current word."""
+
+    accepts_full_buffer = True
+
+    def __call__(
+        self,
+        word: str,
+        *,
+        full_buffer: str | None = None,
+        word_start: int | None = None,
+        word_end: int | None = None,
+        **kwargs: Any,
+    ) -> list[str]:
+        if full_buffer is None or word_start is None or word_end is None:
+            return _inputfilename_matches(word)
+
+        typed_prefix = full_buffer[:word_end]
+        left_of_word = full_buffer[:word_start]
+        full_matches = _inputfilename_matches(typed_prefix)
+        return [
+            match[len(left_of_word) :]
+            for match in full_matches
+            if match.startswith(left_of_word)
+        ]
+
+
 def inputfilename(
     args: Any, prompt: str, default: str, verify: Any = None, **kw: Any
 ) -> Optional[str]:
-    """Prompt for a file name, with ``default`` shown and checked by ``verify``.
+    """Prompt for a filename with path completion and shell-style expansion.
 
-    ``verify`` is called as ``verify(buffer, **kwargs)`` by inputstring; see
-    ``verify_file_exists_readable``. The working directory is not changed.
+    Tab completes filesystem entries. Matching expands environment variables
+    wherever they occur in a path and a leading tilde-user component, while
+    inserted completion text preserves the user's spelling (for example,
+    ``$HOME/Doc`` completes to ``$HOME/Documents/``). After Enter, the returned
+    path and the value passed to ``verify`` are expanded with ``expandvars``
+    and ``expanduser``. The working directory is never changed.
 
-    Returns the typed name, or None when the prompt is cancelled.
+    A caller-supplied ``completer`` in ``kw`` overrides the default path
+    completer. ``verify`` keeps the inputstring contract
+    ``verify(filename, **kwargs) -> bool``.
+
+    Returns the expanded filename, or None when the prompt is cancelled.
     """
-    return io.inputstring(prompt, default, verify=verify, args=args, **kw)
+    completer = kw.pop("completer", None)
+    if completer is None:
+        completer = _InputFilenameCompleter()
+
+    expanded_verify = None
+    if verify is not None:
+        def expanded_verify(filename: str, **verify_kwargs: Any) -> bool:
+            return verify(_expand_inputfilename_path(filename), **verify_kwargs)
+
+    result = io.inputstring(
+        prompt,
+        default,
+        verify=expanded_verify,
+        args=args,
+        completer=completer,
+        **kw,
+    )
+    if result is None:
+        return None
+    expanded_result = _expand_inputfilename_path(result)
+    if os.path.isdir(expanded_result) and not expanded_result.endswith(os.sep):
+        expanded_result += os.sep
+    return expanded_result
 
 
 def oxfordcomma(seq, conjunction: str = "and") -> Optional[str]:

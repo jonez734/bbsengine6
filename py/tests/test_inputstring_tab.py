@@ -60,6 +60,26 @@ def test_typed_tab_on_ambiguous_prefix_does_not_complete(term):
     assert term([b"ap", b"\t", b"\r"], completer=completer) == "ap"
 
 
+def test_full_buffer_completer_can_use_directory_prefix(term):
+    class FullPathCompleter:
+        accepts_full_buffer = True
+
+        def __init__(self):
+            self.seen = None
+
+        def __call__(self, word, **kwargs):
+            self.seen = (word, kwargs.get("full_buffer"), kwargs.get("word_start"))
+            return ["Documents/"]
+
+    path_completer = FullPathCompleter()
+    result = term(
+        [b"$HOME/Doc", b"\t", b"\r"],
+        completer=path_completer,
+    )
+    assert result == "$HOME/Documents/"
+    assert path_completer.seen == ("Doc", "$HOME/Doc", 6)
+
+
 def test_pasted_tab_becomes_space_by_default(term):
     # The paste arrives in one burst so the tab is text, not a keypress.
     assert term([b"a\tb\tc\r"], delay=0.3) == "a b c"

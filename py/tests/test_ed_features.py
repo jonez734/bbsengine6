@@ -5,7 +5,7 @@ import os
 import pytest
 
 from bbsengine6.ed.common import commands
-from bbsengine6.ed.common.buffer import delete_char
+from bbsengine6.ed.common.buffer import delete_char, insert_char, wrap_line
 from bbsengine6.ed.common.fileops import (
     FileTooLargeError,
     load_file,
@@ -50,7 +50,10 @@ def send(session: EditorSession, key: str) -> None:
 def test_generic_sequence_registry_and_prefix_timeout() -> None:
     state = create_editor_state(test_mode=True)
     seen: list[tuple[str, ...]] = []
-    callback = lambda current, _session: seen.append(current.pending_keys)
+
+    def callback(current, _session):
+        seen.append(current.pending_keys)
+
     commands.register_command(("KEY_CTRL_K", "q"), callback)
     try:
         assert commands.dispatch_key(state, None, "\x0b")
@@ -102,6 +105,41 @@ def test_edits_do_not_corrupt_hard_return_marker() -> None:
     state.cursor_x = 3
     handle_key("x", state)
     assert state.buffer.lines[0].text == "abcx{f6}"
+
+
+def test_word_wrap_keeps_partial_word_and_cursor_offset() -> None:
+    state = create_editor_state(width=16, height=24, test_mode=True)
+    state.buffer.lines = [BufferLine(text="", soft_wrap=False)]
+
+    for char in "hello abcdef":
+        insert_char(state, char)
+    assert len(state.buffer.lines) == 1
+
+    # The visible prefix is 3 cells, leaving 13 text cells in a 16-cell row.
+    # The next character reaches the terminal edge and moves the partial word.
+    insert_char(state, "g")
+    assert [line.text for line in state.buffer.lines] == ["hello", "abcdefg"]
+    assert state.cursor_y == 1
+    assert state.cursor_x == len("abcdefg")
+
+    insert_char(state, "h")
+
+    assert [line.text for line in state.buffer.lines] == ["hello", "abcdefgh"]
+    assert state.buffer.lines[1].soft_wrap
+    assert state.cursor_y == 1
+    assert state.cursor_x == len("abcdefgh")
+
+
+def test_word_wrap_moves_remaining_suffix_and_keeps_cursor_in_word() -> None:
+    state = create_editor_state(width=16, height=24, test_mode=True)
+    state.buffer.lines = [BufferLine(text="hello abcdefgh tail", soft_wrap=False)]
+    state.cursor_x = 13  # after "hello abcdefg", in the middle of the word
+
+    wrap_line(state)
+
+    assert [line.text for line in state.buffer.lines] == ["hello", "abcdefgh tail"]
+    assert state.cursor_y == 1
+    assert state.cursor_x == 7
 
 
 def test_overwrite_undo_and_redo() -> None:
@@ -503,6 +541,33 @@ def test_text_prompt_places_input_origin_after_bottom_bar_label(monkeypatch):
         ("", {"bottombar": False, "max_width": 70}),
     )
     assert calls[3] == ("pop", {})
+
+
+def test_visual_filename_prompt_uses_util_inputfilename(monkeypatch):
+    state = create_editor_state(test_mode=False)
+    args = object()
+    session = EditorSession(windows=[state], args=args, test_mode=False)
+    calls = []
+
+    monkeypatch.setattr(commands.bottombar, "push", lambda **kw: calls.append(("push", kw)))
+    monkeypatch.setattr(commands.bottombar, "pop", lambda: calls.append(("pop", {})))
+    monkeypatch.setattr(commands.bottombar.terminal, "lines", lambda: 24)
+    monkeypatch.setattr(commands.bottombar.terminal, "width", lambda: 80)
+    monkeypatch.setattr(commands.io, "rendered_length", len)
+    monkeypatch.setattr(commands.io, "echo", lambda text="", **kw: calls.append(("echo", text, kw)))
+
+    def fake_inputfilename(received_args, prompt, default, **kwargs):
+        calls.append(("inputfilename", received_args, prompt, default, kwargs))
+        return "notes.txt"
+
+    monkeypatch.setattr(commands.util, "inputfilename", fake_inputfilename)
+
+    assert commands._prompt_filename(state, session, "Save as: ") == "notes.txt"
+    assert calls[0] == ("push", {"left": "Save as: ", "fragments": []})
+    assert calls[2] == (
+        "inputfilename", args, "", "", {"bottombar": False, "max_width": 69}
+    )
+    assert calls[-1] == ("pop", {})
 
 
 @pytest.mark.parametrize(

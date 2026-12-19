@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from importlib import resources
 from typing import Sequence
 
@@ -21,6 +22,7 @@ def buildargs() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bbsengine6",
         description="Install BBS Engine database objects or check service readiness.",
+        epilog="Use 'bbsengine6 console ...' to pass arguments to the interactive console CLI.",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(
@@ -93,9 +95,20 @@ def run_startup_check(args: argparse.Namespace) -> int:
     return 1
 
 
+def run_console(argv: Sequence[str]) -> int:
+    """Run the existing console CLI with its arguments passed through unchanged."""
+    from bbsengine6.console.tui import cli as console_cli
+
+    return console_cli(list(argv))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command entry point used by both the installed script and ``python -m``."""
-    args = buildargs().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "console":
+        return run_console(raw_argv[1:])
+
+    args = buildargs().parse_args(raw_argv)
     if args.install:
         return run_install(args)
     return run_startup_check(args)
