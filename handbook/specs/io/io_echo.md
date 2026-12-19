@@ -167,12 +167,43 @@ Colon-wrapped emoji names: `:smile:`, `:fire:`, `:warning:`, etc. (100+ emojis d
 `echo("{settitle:My Window}")` writes the literal text `{settitle:My Window}` to the
 terminal. Use `terminal.title()` to set the title.
 
+### 12. Markdown and literal rendering
+
+Markdown is opt-in. The default echo pipeline continues to process bbsengine6
+brace commands and emoji shortcuts. `echo(..., markdown=True)` uses the
+installed Python-Markdown `extra` extension and maps supported HTML output to
+safe terminal styles and rows. Document text is escaped before it is sent
+through the brace-command parser. Raw HTML is never executed: recognized
+structural wrappers provide layout, and unsupported tags are displayed as
+text. Markdown mode cannot be combined with `raw=True` or `literal=True`.
+
+`echo(..., literal=True)` displays text literally without interpreting brace
+commands, runtime variables, or emoji aliases. `raw=True` remains the legacy
+raw-token output mode. This distinction allows editors to show source such as
+`{red}`, `:smile:`, and `**bold**` without interpreting it.
+
+`echo(..., style_only=True)` interprets palette colors, RGB color commands,
+text attributes (including their closing forms), literal-brace escapes, and
+runtime variables. Variable values are tokenized recursively under the same
+policy, so unsafe commands in an expanded value remain visible text. Other
+commands are emitted as visible source text rather than dispatched. This
+includes cursor movement, screen/scroll-region control, hard-line commands,
+ACS, and unknown commands. `style_only` cannot be combined with `raw=True` or
+`literal=True`; emoji shortcuts remain controlled by `emoji=`.
+
+The terminal Markdown subset includes headings, emphasis, strikethrough,
+inline/fenced code, links, lists, blockquotes, horizontal rules, tables, and
+image alt text. The editor uses the same Markdown-to-terminal formatter for its
+read-only preview.
+
 ## Public API
 
 ### Functions
 
 ```python
-echo(text="", *, flush=True, end=ECHO_END, width=None, wordwrap=True, raw=False, palette=None, level=None)
+echo(text="", *, flush=True, end=ECHO_END, width=None, wordwrap=True,
+     raw=False, literal=False, markdown=False, style_only=False, emoji=True,
+     palette=None, level=None)
 ```
 
 Print text with command processing.
@@ -180,7 +211,8 @@ Print text with command processing.
 ---
 
 ```python
-echo_iter(text, width=None, wordwrap=True, palette=None, vars=None, raw=False)
+echo_iter(text, width=None, wordwrap=True, palette=None, vars=None,
+          raw=False, literal=False, markdown=False, style_only=False, emoji=True)
 ```
 
 Generator yielding tokens for rendering.

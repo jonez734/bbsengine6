@@ -8,6 +8,7 @@ import unicodedata
 from bbsengine6 import bottombar, io
 
 from ..common import EditorSession, EditorState, Justify
+from ..common.fileops import get_content
 from ..common.ui import status_left
 
 
@@ -147,6 +148,17 @@ def render_session(session: EditorSession, **kwargs) -> None:
     active = session.active
     width = max(1, session.screen_width or active.width)
     total_height = max(1, session.screen_height or active.height)
+    markdown_preview = session.render_mode == "markdown"
+    echo_preview = session.render_mode == "echo"
+    render_preview = markdown_preview or echo_preview
+    preview_lines_by_window: list[list] = []
+    if markdown_preview:
+        from bbsengine6.io.markdown import markdown_to_echo_lines
+
+        preview_lines_by_window = [
+            markdown_to_echo_lines(get_content(state), width=width)
+            for state in session.windows
+        ]
     pane_count = len(session.windows)
     visible_windows = list(enumerate(session.windows))
     if total_height <= 1:
@@ -169,11 +181,42 @@ def render_session(session: EditorSession, **kwargs) -> None:
         pane_height = max(1, base_height + (1 if pane_index < extra else 0))
         state.width = width
         state.height = pane_height
-        prefix_width, cursor_cell = _ensure_visible(state, pane_height, width)
-        content_width = max(1, width - prefix_width)
+        if render_preview:
+            if markdown_preview:
+                preview_lines = preview_lines_by_window[window_index]
+                state.preview_line_count = len(preview_lines)
+            else:
+                preview_lines = None
+                state.preview_line_count = len(state.buffer.lines)
+            state.preview_scroll_offset = max(
+                0,
+                min(
+                    state.preview_scroll_offset,
+                    max(0, state.preview_line_count - pane_height),
+                ),
+            )
+            prefix_width, cursor_cell = 0, 0
+            content_width = width
+        else:
+            prefix_width, cursor_cell = _ensure_visible(state, pane_height, width)
+            content_width = max(1, width - prefix_width)
         for row_offset in range(pane_height):
-            line_index = state.scroll_offset + row_offset
-            if line_index < len(state.buffer.lines):
+            line_index = (
+                state.preview_scroll_offset + row_offset
+                if render_preview
+                else state.scroll_offset + row_offset
+            )
+            if markdown_preview and line_index < len(preview_lines):
+                preview_line = preview_lines[line_index]
+                row_text = preview_line.markup + " " * max(
+                    0, width - preview_line.cells
+                )
+            elif echo_preview and line_index < len(state.buffer.lines):
+                line = state.buffer.lines[line_index]
+                prefix = _line_prefix(line_index, line.group_id, line.soft_wrap)
+                display_line = prefix + _expand_tabs(line.text.removesuffix("{f6}"))
+                row_text = _slice_cells(display_line, 0, width) + "{/all}"
+            elif not render_preview and line_index < len(state.buffer.lines):
                 line = state.buffer.lines[line_index]
                 text = line.text.removesuffix("{f6}")
                 prefix = _line_prefix(line_index, line.group_id, line.soft_wrap)
@@ -198,18 +241,29 @@ def render_session(session: EditorSession, **kwargs) -> None:
                 wordwrap=False,
                 flush=False,
             )
-            io.echo(row_text, end="", wordwrap=False, flush=False)
+            io.echo(
+                row_text,
+                end="",
+                wordwrap=False,
+                flush=False,
+                emoji=not markdown_preview,
+                literal=not render_preview,
+                style_only=echo_preview,
+            )
 
         if window_index == session.active_index:
-            line = state.buffer.lines[state.cursor_y].text if state.buffer.lines else ""
-            line = line.removesuffix("{f6}")
-            prefix = _line_prefix(
-                state.cursor_y,
-                state.buffer.lines[state.cursor_y].group_id if state.buffer.lines else None,
-                state.buffer.lines[state.cursor_y].soft_wrap if state.buffer.lines else False,
-            )
-            cursor_col = len(prefix) + cursor_cell - state.scroll_x + 1
-            active_cursor = (screen_row + state.cursor_y - state.scroll_offset, cursor_col)
+            if render_preview:
+                active_cursor = (screen_row, 1)
+            else:
+                line = state.buffer.lines[state.cursor_y].text if state.buffer.lines else ""
+                line = line.removesuffix("{f6}")
+                prefix = _line_prefix(
+                    state.cursor_y,
+                    state.buffer.lines[state.cursor_y].group_id if state.buffer.lines else None,
+                    state.buffer.lines[state.cursor_y].soft_wrap if state.buffer.lines else False,
+                )
+                cursor_col = len(prefix) + cursor_cell - state.scroll_x + 1
+                active_cursor = (screen_row + state.cursor_y - state.scroll_offset, cursor_col)
 
         screen_row += pane_height
         if pane_index < rendered_count - 1:
@@ -233,11 +287,19 @@ def render_session(session: EditorSession, **kwargs) -> None:
             flush=True,
         )
 
-    left = status_left(active, width=max(1, width - 12))
+    mode_label = {
+        "raw": "[RAW] ",
+        "markdown": "[MD PREVIEW] ",
+        "echo": "[ECHO PREVIEW] ",
+    }[session.render_mode]
+    left = mode_label + status_left(
+        active, width=max(1, width - 12 - len(mode_label))
+    )
     if pane_count > 1:
         pane_label = f"[{session.active_index + 1}/{pane_count}] "
-        left = pane_label + status_left(
-            active, width=max(1, width - 12 - len(pane_label))
+        left = pane_label + mode_label + status_left(
+            active,
+            width=max(1, width - 12 - len(pane_label) - len(mode_label)),
         )
     bottombar.setbottombar(
         kwargs.get("args", session.args), left, state=active, session=session

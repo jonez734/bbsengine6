@@ -55,6 +55,8 @@ class EditorState:
     test_mode: bool = False
     overwrite_mode: bool = False
     scroll_x: int = 0
+    preview_scroll_offset: int = 0
+    preview_line_count: int = 0
     block_start: tuple[int, int] | None = None
     block_end: tuple[int, int] | None = None
     clean_snapshot: BufferSnapshot | None = None
@@ -103,6 +105,7 @@ class EditorSession:
     screen_width: int = 0
     screen_height: int = 0
     active_index: int = 0
+    render_mode: str = "raw"
     clipboard: list[BufferLine] = field(default_factory=list)
     should_exit: bool = False
 

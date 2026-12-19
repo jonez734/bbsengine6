@@ -56,8 +56,9 @@ bottom-bar registry scope.
 | `ed/cli.py` | Standalone CLI parser and full bottom-bar shutdown. |
 
 The visual editor owns an `EditorSession`, which contains independent `EditorState` objects for open panes and tracks the
-active pane, test input callback, CLI args, moniker, clipboard, and exit request. `EditorState` holds one pane's document,
-cursor, viewport, dirty state, block markers, history, and transient/status messages.
+active pane, test input callback, CLI args, moniker, clipboard, exit request, and the session-wide render mode
+(`raw`/`markdown`). `EditorState` holds one pane's document, cursor, viewport, preview scroll offset, dirty state, block
+markers, history, and transient/status messages.
 
 ## Buffer and cursor model
 
@@ -133,6 +134,7 @@ replacement it is caught locally and cancels only the replacement loop.
 | Insert | Toggle insert/overwrite mode. |
 | Ctrl-Z / Ctrl-R | Undo / redo. |
 | F1 / F2 | Show editor help / notifications for the session moniker. |
+| F3 | Cycle Raw source → Markdown Preview → Echo Preview → Raw for the whole session. |
 | Ctrl-K+B | Set or reposition the block beginning. Retains the current end marker. |
 | Ctrl-K+K | Set or reposition the block end. |
 | Ctrl-K+C / Ctrl-K+M | Copy / move the inclusive line block to the cursor row. |
@@ -146,6 +148,16 @@ replacement it is caught locally and cancels only the replacement loop.
 
 The active window state is independent of other panes. Ctrl-K+O starts an empty buffer; Ctrl-K+E can open a file there.
 The renderer refuses new splits when the screen is too short for the additional pane.
+
+Raw is the default mode and displays source text literally, including Markdown punctuation, brace-delimited strings, and
+emoji shortcuts. The visual renderer calls `io.echo(..., literal=True)` for source rows so text is not interpreted as BBS
+markup. Markdown Preview parses the complete document, hides Markdown delimiters according to the supported syntax, and
+is read-only. Echo Preview interprets palette/RGB colors, text attributes, and runtime variables recursively under a
+style-only policy. Cursor movement, screen/scroll-region controls, hard-line controls, ACS, and unknown commands remain
+visible as source, including when nested in a variable. Echo Preview is also read-only. Arrow/Page keys scroll previews;
+content mutation commands and printable input are rejected. F3 returns to Raw without changing the source buffer, cursor,
+modified state, or undo history. The render mode is session-wide across all panes. The bottom bar shows the next F3 mode
+and the current preview position.
 
 ## Block, find, and replace
 
@@ -288,6 +300,7 @@ Focused coverage lives in:
 - `py/tests/test_ed_features.py` — dispatch, block/search/file/window behavior, Unicode rendering, and boundaries.
 - `py/tests/test_ed_cli.py` — console script argument/status/shutdown behavior.
 - `py/tests/test_ed_visual_pty.py` — real terminal redraw, bottom-bar prompts, wrapping, and teardown.
+- `py/tests/test_echo_markdown.py` — opt-in Markdown formatting and literal echo output.
 
 Current limitations:
 
@@ -297,4 +310,6 @@ Current limitations:
 - Blocks operate on whole lines. Stored endpoint columns are used for equality/clear semantics, not partial-line selection.
 - The internal block clipboard is not an operating-system clipboard, and there is no general Ctrl-V paste binding.
 - Search operates within a single line and does not wrap around the file. Syntax labels do not imply syntax-aware editing.
+- Markdown Preview is an output mode, not syntax highlighting; editing is done in Raw mode. Preview formatting is limited
+  to the terminal Markdown subset described in `io_echo.md`. Markdown mode is not used by line mode.
 - Undo history is in-memory and per window; it is not persisted and is not explicitly size-bounded.

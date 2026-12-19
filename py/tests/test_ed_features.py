@@ -506,6 +506,35 @@ def test_status_truncation_preserves_mode_and_syntax() -> None:
     assert "*" in status
 
 
+def test_f3_toggles_read_only_markdown_preview_without_changing_buffer():
+    session = make_session(["# Heading", "**bold**"])
+    state = session.active
+    state.modified = True
+    original_lines = [line.text for line in state.buffer.lines]
+    original_history = list(state.undo_stack)
+
+    send(session, "KEY_F3")
+    assert session.render_mode == "markdown"
+    assert [line.text for line in state.buffer.lines] == original_lines
+    assert state.modified
+    assert state.undo_stack == original_history
+
+    send(session, "x")
+    assert [line.text for line in state.buffer.lines] == original_lines
+    assert state.modified
+    assert "read-only" in state.transient_message.lower()
+
+    send(session, "KEY_F3")
+    assert session.render_mode == "echo"
+    assert [line.text for line in state.buffer.lines] == original_lines
+    send(session, "y")
+    assert [line.text for line in state.buffer.lines] == original_lines
+    assert "read-only" in state.transient_message.lower()
+    send(session, "KEY_F3")
+    assert session.render_mode == "raw"
+    assert [line.text for line in state.buffer.lines] == original_lines
+
+
 def test_text_prompt_places_input_origin_after_bottom_bar_label(monkeypatch):
     state = create_editor_state(test_mode=False)
     calls = []

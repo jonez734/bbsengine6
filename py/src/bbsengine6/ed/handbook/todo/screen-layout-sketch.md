@@ -27,3 +27,11 @@
 - [x] On CLI exit, clear the screen/bar and reset the terminal scroll region;
   on embedded exit, restore only editor-owned bar state and do not alter the
   host's scroll margins or unrelated fragments.
+- [x] Show the F3 Raw/Markdown/Echo Preview cycle and current render mode in the
+  bottom bar.
+- [x] Render Markdown Preview from the complete buffer with block context;
+  keep preview read-only and preserve the Raw cursor/source.
+- [x] Use the same terminal-cell width and bottom-bar layout rules for Markdown
+  preview rows; retain scrolling in preview without moving the Raw cursor.
+- [x] Render Echo Preview with only style commands interpreted; keep cursor
+  movement and screen-control commands literal in the displayed row.

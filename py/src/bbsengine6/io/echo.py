@@ -253,7 +253,9 @@ def _with_span(tokens, start: int, end: int):
         yield token
 
 
-def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
+def tokenize(
+    text: Optional[str], *, emoji: bool = True, style_only: bool = False, **kwargs
+) -> Generator[Token, None, None]:
     """Yields Token(kind, value, args, kwargs, raw)"""
 
     if text is None:
@@ -308,11 +310,28 @@ def tokenize(text: Optional[str], **kwargs) -> Generator[Token, None, None]:
                 kwargs=kwargs,
                 raw=m.group(0),
             )
-            yield from _with_span(_handle_command(tok), _start, _start + m.end())
+            if style_only and not _is_style_only_command(tok):
+                literal_token = Token(
+                    "WORD",
+                    value=str(tok.raw),
+                    args=[],
+                    kwargs={},
+                    text=str(tok.raw),
+                    raw=str(tok.raw),
+                )
+                yield from _with_span(
+                    (literal_token,), _start, _start + m.end()
+                )
+            else:
+                yield from _with_span(
+                    _handle_command(tok, style_only=style_only),
+                    _start,
+                    _start + m.end(),
+                )
             pos += m.end()
             continue
 
-        m = re.match(_emoji_re, text[pos:])
+        m = re.match(_emoji_re, text[pos:]) if emoji else None
         if m:
             name = m.group("name").lower()
             token = Token(kind="EMOJI", value=name, raw=m.group(0))
@@ -635,12 +654,12 @@ def _handle_acs(token):
     return
 
 
-def _handle_var(token):
+def _handle_var(token, *, style_only: bool = False):
     var_name = token.args[0] if token.args else token.value
     with _runtime_vars_lock:
         var_val = _runtime_vars_of(_interaction()).get(var_name, "")
     # recursively tokenize the value of the variable
-    for t in tokenize(var_val):
+    for t in tokenize(var_val, style_only=style_only):
         yield t
     return
 
@@ -1041,7 +1060,7 @@ def _handle_unicode(token):
         yield token
 
 
-def _handle_command(token, **kwargs):  # palette=None, vars=None):
+def _handle_command(token, *, style_only: bool = False, **kwargs):  # palette=None, vars=None):
     """
     Process a COMMAND token by routing to appropriate handler.
 
@@ -1074,7 +1093,11 @@ def _handle_command(token, **kwargs):  # palette=None, vars=None):
         return
 
     if cmd in _runtime_vars_of(_interaction()):
-        yield from _handle_var(token)
+        yield from _handle_var(token, style_only=style_only)
+        return
+
+    if cmd == "var":
+        yield from _handle_var(token, style_only=style_only)
         return
 
     if cmd.lstrip("/") in ANSI_ATTRS or cmd in _ATTR_CLOSE_ALIASES:
@@ -1320,6 +1343,46 @@ def _write_token(token: Token, flush: bool = True, stream=None):
 # ----------------------------
 # echo_iter(), echo(), and echo_file()
 # ----------------------------
+def _tokenize_literal(text: str) -> Generator[Token, None, None]:
+    """Tokenize literal text without interpreting braces or emoji shortcuts."""
+    pos = 0
+    while pos < len(text):
+        if text[pos].isspace():
+            value = text[pos]
+            yield Token(
+                "WHITESPACE", value=value, repeat=1, text=value, raw=value
+            )
+            pos += 1
+            continue
+        end = pos + 1
+        while end < len(text) and not text[end].isspace():
+            end += 1
+        value = text[pos:end]
+        yield Token("WORD", value=value, args=[], kwargs={}, text=value, raw=value)
+        pos = end
+
+
+def _is_style_only_command(token: Token) -> bool:
+    """Return whether a command produces safe display styling or text."""
+    command = str(token.value).lower()
+    name = command.lstrip("/")
+    if command in {
+        "rgb",
+        "var",
+        "/fgcolor",
+        "/bgcolor",
+        "/all",
+        "literalopen",
+        "literalclose",
+    }:
+        return True
+    if command in _ATTR_CLOSE_ALIASES or name in ANSI_ATTRS:
+        return True
+    if command in _runtime_vars_of(_interaction()):
+        return True
+    return name in (get_current_palette() or {})
+
+
 def echo_iter(
     text: str,
     width: Optional[int] = None,
@@ -1327,14 +1390,33 @@ def echo_iter(
     palette: Optional[Dict] = None,
     vars: Optional[Dict] = None,
     raw: bool = False,
+    literal: bool = False,
+    markdown: bool = False,
+    style_only: bool = False,
+    emoji: bool = True,
 ) -> Generator[Token, None, None]:
     """
     Generator that yields tokens for rendering.
     Handles WORD, WHITESPACE, F6 (hard newline), attributes, and commands.
     """
 
+    if (markdown or style_only) and (raw or literal):
+        raise ValueError("formatted modes cannot be combined with raw or literal mode")
+    if markdown:
+        from .markdown import markdown_to_echo_markup
+
+        if width is None:
+            width = terminal.columns()
+        text = markdown_to_echo_markup(text, width=width)
+        # The Markdown formatter already wraps its output and returns safe echo
+        # style commands. Do not apply a second wrapping pass or emoji aliases.
+        wordwrap = False
+        emoji = False
+        style_only = True
+
+    raw_output = raw or literal
     with _raw_lock:
-        _interaction().raw = raw
+        _interaction().raw = raw_output
     _terminal_state.wordwrap = wordwrap
 
     if width is None:
@@ -1343,9 +1425,25 @@ def echo_iter(
     palette = palette or c64_palette
     _term_width = width
 
-    for token in tokenize(text):
+    tokens = (
+        _tokenize_literal(text)
+        if literal
+        else tokenize(text, emoji=emoji, style_only=style_only)
+    )
+    for token in tokens:
         if token.kind == "COMMAND":
-            yield from _handle_command(token)
+            if style_only and not _is_style_only_command(token):
+                literal_command = Token(
+                    "WORD",
+                    value=str(token.raw),
+                    args=[],
+                    kwargs={},
+                    text=str(token.raw),
+                    raw=str(token.raw),
+                )
+                yield from _handle_word(literal_command, width=width)
+            else:
+                yield from _handle_command(token)
         elif token.kind == "WORD":  # in ("WORD", "WHITESPACE"):
             yield from _handle_word(token, width=width)
         elif token.kind == "WHITESPACE":
@@ -1353,25 +1451,28 @@ def echo_iter(
                 _terminal_state.cursor_col += len(token.text)
             yield token
             # After newline whitespace, emit indent if set (but not after INDENT to avoid duplicates)
-            if "\n" in token.value and _terminal_state.indent > 0:
-                if _interaction().previous_token.kind != "INDENT":
-                    indent_str = _terminal_state.indent_char * _terminal_state.indent
-                    indent_token = Token(
-                        "INDENT",
-                        value=_terminal_state.indent_char,
-                        repeat=1,
-                        text=indent_str,
-                        raw=indent_str,
-                    )
-                    yield indent_token
-                    with _current_stream_lock:
-                        _terminal_state.cursor_col = _terminal_state.indent
-                    _interaction().first_line_after_f6 = (
-                        True  # First line after newline uses full width
-                    )
-                    _interaction().previous_token = (
-                        indent_token  # Track INDENT so next newline doesn't add again
-                    )
+            if (
+                "\n" in token.value
+                and _terminal_state.indent > 0
+                and _interaction().previous_token.kind != "INDENT"
+            ):
+                indent_str = _terminal_state.indent_char * _terminal_state.indent
+                indent_token = Token(
+                    "INDENT",
+                    value=_terminal_state.indent_char,
+                    repeat=1,
+                    text=indent_str,
+                    raw=indent_str,
+                )
+                yield indent_token
+                with _current_stream_lock:
+                    _terminal_state.cursor_col = _terminal_state.indent
+                _interaction().first_line_after_f6 = (
+                    True  # First line after newline uses full width
+                )
+                _interaction().previous_token = (
+                    indent_token  # Track INDENT so next newline doesn't add again
+                )
         elif token.kind == "F6":
             yield token  # Already processed by handler_dispatch path
         elif token.kind == "INDENT":
@@ -1394,7 +1495,10 @@ def echo(
     Print text to stdout, interpreting inline commands unless raw=True.
     width: override detected terminal width if not None
     wordwrap: enable/disable word wrapping
-    raw: if True, commands are treated as literal text
+    raw: legacy raw-token output mode
+    literal: bypass command, variable, and emoji interpretation
+    markdown: render Markdown as terminal styling and layout
+    style_only: interpret safe colors, attributes, and recursively filtered variables
     flush: if True, flush after writing
     """
     with _raw_lock:
@@ -1403,9 +1507,23 @@ def echo(
     palette: dict = kwargs.get("palette", None)
     width: int = kwargs.get("width", terminal.width())
     wordwrap: bool = kwargs.get("wordwrap", True)
+    raw: bool = kwargs.get("raw", False)
+    literal: bool = kwargs.get("literal", False)
+    markdown: bool = kwargs.get("markdown", False)
+    style_only: bool = kwargs.get("style_only", False)
+    emoji: bool = kwargs.get("emoji", True)
+    if (markdown or style_only) and (raw or literal):
+        raise ValueError("formatted modes cannot be combined with raw or literal mode")
 
     level = kwargs.get("level", None)
     original_text = text
+    if markdown and level is not None:
+        from .markdown import markdown_to_echo_markup
+
+        text = markdown_to_echo_markup(text, width=width)
+        markdown = False
+        wordwrap = False
+        emoji = False
     if level is not None:
         prefix = ""
         if level == "debug":
@@ -1424,7 +1542,15 @@ def echo(
         text = prefix + text + "{/all}"
 
     for token in echo_iter(
-        text, width=width, wordwrap=wordwrap, raw=_interaction().raw, palette=palette
+        text,
+        width=width,
+        wordwrap=wordwrap,
+        raw=raw,
+        literal=literal,
+        markdown=markdown,
+        style_only=style_only,
+        emoji=emoji,
+        palette=palette,
     ):
         _write_token(token, flush=flush)
 

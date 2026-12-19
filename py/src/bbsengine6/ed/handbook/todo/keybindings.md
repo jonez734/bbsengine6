@@ -83,3 +83,19 @@
   editor-owned bar state and leaves host-owned margins/fragments intact.
 - [x] Add PTY coverage for visible typing on both sides of Enter and for each
   teardown path.
+
+## Raw / Markdown render toggle
+
+- [x] F3 cycles the visual session through literal Raw source, read-only Markdown
+  Preview, and read-only Echo Preview without changing source or undo history.
+- [x] Raw mode bypasses BBS brace-command and emoji interpretation so source is
+  shown literally.
+- [x] Reject content mutations in both preview modes while allowing navigation,
+  window management, save/exit, and the F3 cycle.
+- [x] Show the available F3 action and preview position in the bottom bar.
+- [x] Parse complete Markdown documents using the terminal renderer shared with
+  `io.echo(markdown=True)` and preserve the source on preview/toggle/save.
+- [x] Echo Preview interprets style-only commands and leaves cursor/screen
+  commands visible and inert.
+- [x] Echo Preview expands runtime variables recursively under the same safe
+  command policy.

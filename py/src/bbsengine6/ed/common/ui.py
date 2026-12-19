@@ -32,6 +32,7 @@ def show_help() -> None:
     io.echo("Delete         : Delete at cursor / join next line")
     io.echo("Insert         : Toggle insert/overwrite mode")
     io.echo("Ctrl+Z / Ctrl+R: Undo / redo")
+    io.echo("F3             : Cycle Raw / Markdown / Echo preview")
     io.echo("F1             : This help")
     io.echo("F2             : View messages")
     io.echo("Ctrl+K x       : Save and exit")
@@ -88,6 +89,12 @@ def editor_status_fragment(**kwargs) -> str:
         state = session.active
     if state is None:
         return "Editor"
+    if session is not None:
+        if session.render_mode == "raw":
+            return f"F3:Markdown | {state.cursor_y + 1}:{state.cursor_x + 1}"
+        if session.render_mode == "markdown":
+            return f"F3:Echo | MD preview {state.preview_scroll_offset + 1}"
+        return f"F3:Raw | Echo preview {state.preview_scroll_offset + 1}"
     return f"{state.cursor_y + 1}:{state.cursor_x + 1}"
 
 

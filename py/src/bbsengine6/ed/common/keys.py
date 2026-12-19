@@ -31,7 +31,7 @@ def handle_key(
     global _editor_state_ref
     _editor_state_ref = state
 
-    from .commands import dispatch_key
+    from .commands import _set_transient_message, dispatch_key
 
     if dispatch_key(state, session, ch):
         return state
@@ -40,6 +40,9 @@ def handle_key(
         return state
 
     if len(ch) == 1 and ch.isprintable():
+        if session is not None and session.render_mode != "raw":
+            _set_transient_message(state, f"{session.render_mode.title()} preview is read-only")
+            return state
         from .commands import record_buffer_edit
 
         record_buffer_edit(state, lambda: buffer.insert_char(state, ch))

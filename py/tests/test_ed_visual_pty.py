@@ -138,3 +138,61 @@ def test_wrapped_partial_word_stays_visible_and_cursor_follows_it():
         screen.wait_exit()
     finally:
         screen.close()
+
+
+def test_f3_switches_between_literal_source_and_read_only_markdown_preview():
+    screen = Screen(VISUAL_EDITOR_PROGRAM, rows=24, cols=80)
+    try:
+        screen.pump(0.3)
+        screen.type("# Heading", pause=0.2)
+        screen.key("\r", pause=0.2)
+        screen.type("**bold**", pause=0.2)
+        assert screen.wait_for("**bold**"), screen.text()
+
+        screen.key(b"\x1bOR", pause=0.3)  # F3: Markdown preview
+        assert screen.wait_for("Heading"), screen.text()
+        assert "# Heading" not in "\n".join(screen.rows_text())
+        assert "**bold**" not in "\n".join(screen.rows_text())
+
+        # Preview mode must not consume source text or mark additional changes.
+        screen.type("X", pause=0.3)
+        screen.key(b"\x1bOR", pause=0.3)  # F3: Echo preview
+        assert screen.wait_for("Echo preview"), screen.text()
+        assert screen.wait_for("# Heading"), screen.text()
+        assert screen.wait_for("**bold**"), screen.text()
+        screen.type("Y", pause=0.3)
+        screen.key(b"\x1bOR", pause=0.3)  # F3: Raw source
+        assert screen.wait_for("# Heading"), screen.text()
+        assert screen.wait_for("**bold**"), screen.text()
+
+        screen.key(bytes([11]) + b"x", pause=0.3)
+        assert screen.wait_for("Modified:"), screen.text()
+        screen.key("d", pause=0.3)
+        screen.wait_exit()
+        assert screen.result() == repr("# Heading\n**bold**")
+    finally:
+        screen.close()
+
+
+def test_echo_preview_styles_safe_commands_and_displays_cursor_commands():
+    screen = Screen(VISUAL_EDITOR_PROGRAM, rows=24, cols=80)
+    source = "{red}RED{/red}{strike}gone{/strike} {curpos:5,27}"
+    try:
+        screen.pump(0.3)
+        screen.type(source, pause=0.2)
+        screen.key(b"\x1bOR", pause=0.3)  # Markdown preview
+        screen.key(b"\x1bOR", pause=0.3)  # Echo preview
+        assert screen.wait_for("Echo preview"), screen.text()
+        assert screen.find("RED") is not None, screen.text()
+        assert screen.find("{curpos:5,27}") is not None, screen.text()
+        assert b"\x1b[5;27H" not in bytes(screen.raw)
+
+        screen.key(b"\x1bOR", pause=0.3)  # Raw source
+        assert screen.wait_for(source), screen.text()
+        screen.key(bytes([11]) + b"x", pause=0.3)
+        assert screen.wait_for("Modified:"), screen.text()
+        screen.key("d", pause=0.3)
+        screen.wait_exit()
+        assert screen.result() == repr(source)
+    finally:
+        screen.close()

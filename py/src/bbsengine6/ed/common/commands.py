@@ -82,6 +82,13 @@ def _changed(state: EditorState, snapshot: BufferSnapshot) -> bool:
 
 
 def _run(state: EditorState, callback: Command, session: EditorSession | None) -> None:
+    if (
+        session is not None
+        and session.render_mode != "raw"
+        and callback not in RENDER_PREVIEW_COMMANDS
+    ):
+        _set_transient_message(state, f"{session.render_mode.title()} preview is read-only")
+        return
     before = _snapshot(state)
     callback(state, session)
     if callback not in (_undo, _redo) and _changed(state, before):
@@ -249,7 +256,9 @@ def _verify_save_directory(filename: str, **kwargs) -> bool:
     return util.verify_dir_exists_writable(str(Path(filename).parent), **kwargs)
 
 
-def _move_left(state: EditorState, _session: EditorSession | None) -> None:
+def _move_left(state: EditorState, session: EditorSession | None) -> None:
+    if session is not None and session.render_mode != "raw":
+        return
     if state.cursor_x > 0:
         state.cursor_x -= 1
     elif state.cursor_y > 0:
@@ -257,7 +266,9 @@ def _move_left(state: EditorState, _session: EditorSession | None) -> None:
         state.cursor_x = len(_visible_text(state.buffer.lines[state.cursor_y].text))
 
 
-def _move_right(state: EditorState, _session: EditorSession | None) -> None:
+def _move_right(state: EditorState, session: EditorSession | None) -> None:
+    if session is not None and session.render_mode != "raw":
+        return
     line = buffer.get_line(state)
     if line is None:
         return
@@ -269,7 +280,17 @@ def _move_right(state: EditorState, _session: EditorSession | None) -> None:
         state.cursor_x = 0
 
 
-def _move_vertical(state: EditorState, amount: int) -> None:
+def _move_vertical(
+    state: EditorState, amount: int, session: EditorSession | None = None
+) -> None:
+    if session is not None and session.render_mode != "raw":
+        state.preview_scroll_offset = max(0, state.preview_scroll_offset + amount)
+        if state.preview_line_count:
+            state.preview_scroll_offset = min(
+                state.preview_scroll_offset,
+                state.preview_line_count - max(1, state.height),
+            )
+        return
     if not state.buffer.lines:
         return
     state.cursor_y = max(0, min(len(state.buffer.lines) - 1, state.cursor_y + amount))
@@ -281,32 +302,42 @@ def _visible_text(text: str) -> str:
     return text.removesuffix("{f6}")
 
 
-def _move_up(state: EditorState, _session: EditorSession | None) -> None:
-    _move_vertical(state, -1)
+def _move_up(state: EditorState, session: EditorSession | None) -> None:
+    _move_vertical(state, -1, session)
 
 
-def _move_down(state: EditorState, _session: EditorSession | None) -> None:
-    _move_vertical(state, 1)
+def _move_down(state: EditorState, session: EditorSession | None) -> None:
+    _move_vertical(state, 1, session)
 
 
-def _page_up(state: EditorState, _session: EditorSession | None) -> None:
+def _page_up(state: EditorState, session: EditorSession | None) -> None:
     amount = max(1, state.height - 1)
-    _move_vertical(state, -amount)
-    state.scroll_offset = max(0, state.scroll_offset - amount)
+    _move_vertical(state, -amount, session)
+    if session is None or session.render_mode == "raw":
+        state.scroll_offset = max(0, state.scroll_offset - amount)
 
 
-def _page_down(state: EditorState, _session: EditorSession | None) -> None:
+def _page_down(state: EditorState, session: EditorSession | None) -> None:
     amount = max(1, state.height - 1)
-    _move_vertical(state, amount)
-    max_scroll = max(0, len(state.buffer.lines) - max(1, state.height))
-    state.scroll_offset = min(max_scroll, state.scroll_offset + amount)
+    _move_vertical(state, amount, session)
+    if session is None or session.render_mode == "raw":
+        max_scroll = max(0, len(state.buffer.lines) - max(1, state.height))
+        state.scroll_offset = min(max_scroll, state.scroll_offset + amount)
 
 
-def _home(state: EditorState, _session: EditorSession | None) -> None:
+def _home(state: EditorState, session: EditorSession | None) -> None:
+    if session is not None and session.render_mode != "raw":
+        state.preview_scroll_offset = 0
+        return
     state.cursor_x = 0
 
 
-def _end(state: EditorState, _session: EditorSession | None) -> None:
+def _end(state: EditorState, session: EditorSession | None) -> None:
+    if session is not None and session.render_mode != "raw":
+        state.preview_scroll_offset = max(
+            0, state.preview_line_count - max(1, state.height)
+        )
+        return
     line = buffer.get_line(state)
     state.cursor_x = len(_visible_text(line.text)) if line else 0
 
@@ -329,6 +360,22 @@ def _insert_tab(state: EditorState, _session: EditorSession | None) -> None:
 
 def _toggle_overwrite(state: EditorState, _session: EditorSession | None) -> None:
     state.overwrite_mode = not state.overwrite_mode
+
+
+def _toggle_render_mode(state: EditorState, session: EditorSession | None) -> None:
+    if session is None:
+        state.message = "Render mode toggle requires an editor session"
+        return
+    modes = ("raw", "markdown", "echo")
+    session.render_mode = modes[(modes.index(session.render_mode) + 1) % len(modes)]
+    for window in session.windows:
+        window.preview_scroll_offset = 0
+    notice = {
+        "raw": "Raw source (editable)",
+        "markdown": "Markdown preview (read-only)",
+        "echo": "Echo preview (read-only)",
+    }[session.render_mode]
+    _set_transient_message(state, notice)
 
 
 def _undo(state: EditorState, _session: EditorSession | None) -> None:
@@ -795,6 +842,7 @@ def _register_defaults() -> None:
         ("KEY_CTRL_R",): _redo,
         ("KEY_F1",): _help,
         ("KEY_F2",): _notifications,
+        ("KEY_F3",): _toggle_render_mode,
         ("KEY_CTRL_K", "b"): _mark_block_start,
         ("KEY_CTRL_K", "k"): _mark_block_end,
         ("KEY_CTRL_K", "c"): _copy_block,
@@ -814,3 +862,24 @@ def _register_defaults() -> None:
 
 
 _register_defaults()
+
+RENDER_PREVIEW_COMMANDS = {
+    _move_up,
+    _move_down,
+    _move_left,
+    _move_right,
+    _home,
+    _end,
+    _page_up,
+    _page_down,
+    _toggle_render_mode,
+    _help,
+    _notifications,
+    _exit,
+    _close_window,
+    _save,
+    _open,
+    _next_window,
+    _previous_window,
+    _split_window,
+}
