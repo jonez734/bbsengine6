@@ -366,6 +366,35 @@ PHP);
 if (trim($raw) !== "Smarty") test_fail("T16", "expected Smarty class, got: " . trim($raw));
 test_pass("\\bbsengine6\\getsmarty() returns Smarty instance");
 
+echo "Test 16.1: getsmarty() enables Smarty's security policy\n";
+$raw = run_probe(<<<'PHP'
+<?php
+error_reporting(E_ALL & ~E_DEPRECATED);
+ini_set('display_errors', '0');
+define("config\\SMARTYTEMPLATESDIR", ["/tmp/"]);
+define("config\\SMARTYCOMPILEDTEMPLATESDIR", "/tmp/test_compile_cache/");
+require_once('/home/opencode/data/work/bbsengine6/php/engine.php');
+$s = \bbsengine6\getsmarty();
+if (!isset($s->security_policy) || !($s->security_policy instanceof \Smarty_Security)) {
+    echo "SECURITY_DISABLED";
+    exit(0);
+}
+echo "SECURITY_ENABLED|";
+echo $s->security_policy->allow_super_globals ? "SUPERGLOBALS_ALLOWED|" : "SUPERGLOBALS_DENIED|";
+echo $s->security_policy->static_classes === null ? "STATIC_CLASSES_DENIED|" : "STATIC_CLASSES_ALLOWED|";
+echo $s->compile_id;
+PHP);
+[$securityState, $superglobalsState, $staticClassesState, $compileId] = array_pad(explode('|', trim($raw), 4), 4, '');
+if ($securityState !== "SECURITY_ENABLED")
+    test_fail("T16.1", "getsmarty() did not enable Smarty security: " . trim($raw));
+if ($superglobalsState !== "SUPERGLOBALS_DENIED")
+    test_fail("T16.1", "template superglobals were not disabled: " . trim($raw));
+if ($staticClassesState !== "STATIC_CLASSES_DENIED")
+    test_fail("T16.1", "static class access was not disabled: " . trim($raw));
+if (!str_ends_with($compileId, '-security-v1'))
+    test_fail("T16.1", "security compile-ID namespace missing: " . $compileId);
+test_pass("getsmarty() enables restricted Smarty security and isolates secure compiled templates");
+
 // =============================================================================
 // PRIORITY-ENUM REGISTRY TESTS (T17-T22)
 // =============================================================================

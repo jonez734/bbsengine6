@@ -394,6 +394,10 @@ function getsmarty($options=null)
   $options["escapehtml"]  ??= true;
   $options["compileid"]   ??= \config\LOGENTRYPREFIX
                             . ($options["escapehtml"] ? '' : '-noescape');
+  // Smarty checks security rules at compile time. A distinct compile ID
+  // prevents templates compiled before security was enabled from being
+  // reused under the new policy.
+  $options["compileid"] = (string)$options["compileid"] . '-security-v1';
 
   // Input validation: type + absoluteness checks before
   // Smarty's setTemplateDir/addPluginsDir silently accepts
@@ -458,6 +462,16 @@ function getsmarty($options=null)
   $s->addPluginsDir($options["pluginsdir"]);
   $s->setCompileDir($options["compiledir"]);
   $s->compile_id = $options["compileid"];
+
+  // Apply a restricted Smarty security policy to every engine-created
+  // instance. Request-derived template names must still be constrained
+  // by their callers; the policy does not reject eval:/string: resources.
+  $security = new \Smarty_Security($s);
+  $security->static_classes = null;
+  $security->trusted_static_methods = null;
+  $security->trusted_static_properties = null;
+  $security->allow_super_globals = false;
+  $s->enableSecurity($security);
 
   if (isset($options["vars"]) && is_array($options["vars"])) {
     foreach ($options["vars"] as $k => $v) {
