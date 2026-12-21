@@ -180,7 +180,8 @@ the list.
 - `drawborder` controls the frame and defaults to `True`. `drawshadow` defaults to `False` and is independent of the
   frame. `shadow_offset` defaults to `(-1, 1)` and accepts one-cell components from -1 to 1.
 - The shadow reads the `shadowcolor` echo variable (default `#000000`). `drawshadow=True` reserves rows for its offset so
-  the box and prompt do not clip.
+  the box and prompt do not clip. With the default `(-1, +1)` offset, the upper-left shadow cell is left clear; the
+  bottom shadow spans the frame width, shifted one cell left, leaving one lower-right offset cell before outer padding.
 - `default` must name a visible key or alias. Escape and the reserved `X`/`x` shortcuts select that
   default; without a default they return `Choice("")`. Enter selects the currently highlighted row.
 - `visible_options` is applied before building the list, so gated options are absent from both rows

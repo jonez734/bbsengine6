@@ -142,8 +142,16 @@ echo("Hello {myname}")  # Expands to Hello John (bold)
 ```
 
 Predefined variables in `_skin` dict for UI theming. `shadowcolor` defaults to `#000000`; the shared Listbox uses it as
-the RGB background color for its optional drop shadow. It can be changed per interaction with
-`setvar("shadowcolor", "#RRGGBB")`.
+the background color for spaces in its optional drop shadow. Set it to an RGB literal such as `#RRGGBB` or echo markup
+such as `{darkgreen}` with `setvar("shadowcolor", value)`; foreground values are combined with `{inverse}` to display as
+the background.
+
+The Listbox palette is also provided by `_skin`: `listbox.boxcolor`, `listbox.titlecolor`, and the three
+`listbox.item.*` variables style its frame, title, and items. `listbox.outsidecolor` and `listbox.insidecolor` default to
+empty strings, disabling optional backgrounds for exterior and non-item interior spaces. The older `listbox.bgcolor` is
+retained as a fallback for `listbox.insidecolor` when the latter is empty. `listbox.outercolor` also defaults to empty; when
+set before constructing a Listbox, it colors solid-block glyphs in the optional outer padding around the complete Listbox
+and its shadow. The padding width is configured with the Listbox's `outerpadding` argument.
 
 ### 8. Emojis
 

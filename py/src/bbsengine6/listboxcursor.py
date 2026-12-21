@@ -35,10 +35,11 @@ class ListboxCursor(Listbox):
         self._cursor_position = 0
         self._lazy_load = True
 
-        self.numpages = max(1, ceil(self.totalitems / self.itemsperpage))
+        self.numpages = max(1, ceil(self.totalitems / self._page_capacity()))
 
     def fetchitems(self) -> List[ListboxItem]:
-        start = self._curpage * self.itemsperpage
+        page_capacity = self._page_capacity()
+        start = self._curpage * page_capacity
         if getattr(self.args, "debug", False):
             io.echo(
                 f"fetchitems: start={start} _cursor_position={self._cursor_position}",
@@ -53,7 +54,7 @@ class ListboxCursor(Listbox):
 
         if getattr(self.args, "debug", False):
             io.echo(f"fetchitems: about to fetchmany", level="debug")
-        rows = self.cur.fetchmany(self.itemsperpage)
+        rows = self.cur.fetchmany(page_capacity)
         if getattr(self.args, "debug", False):
             io.echo(f"fetchitems: got {len(rows)} rows", level="debug")
         self._cursor_position += len(rows)
@@ -61,7 +62,8 @@ class ListboxCursor(Listbox):
         items = []
         for row in rows:
             if self.itemclass:
-                item = self.itemclass(row, self.contentwidth)
+                item_width = self._column_widths()[0]
+                item = self.itemclass(row, item_width)
             else:
                 content = str(row)
                 item = ListboxItem(content=content)

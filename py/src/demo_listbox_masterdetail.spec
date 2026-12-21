@@ -126,7 +126,9 @@ The demo uses the following echovars for listbox styling:
 | `listbox.item.normal` | `{white}` | Normal item color |
 | `listbox.item.highlighted` | `{listbox.item.normal}{inverse}` | Highlighted item color |
 | `listbox.item.disabled` | `{darkgray}` | Disabled item color |
-| `listbox.bgcolor` | `""` | Box background (empty) |
+| `listbox.outsidecolor` | `""` | Optional exterior space background |
+| `listbox.insidecolor` | `""` | Optional non-item interior background |
+| `listbox.bgcolor` | `""` | Legacy fallback for `listbox.insidecolor` |
 
 ## Error Handling
 

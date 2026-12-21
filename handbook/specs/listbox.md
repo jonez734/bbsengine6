@@ -23,7 +23,7 @@ browser, etc.).
 - [Width and height math](#width-and-height-math)
 - [`run()` lifecycle](#run-lifecycle)
 - [`onkey()` semantics](#onkey-semantics)
-- [Multi-column (future)](#multi-column-future)
+- [Multi-column](#multi-column)
 
 ## Classes
 
@@ -48,6 +48,7 @@ Listbox(
     drawborder: bool = True,
     drawshadow: bool = False,
     shadow_offset: tuple[int, int] = (-1, 1),
+    columns: int | Literal["auto"] = 1,
     **kwargs,
 ) -> None
 ```
@@ -64,9 +65,9 @@ passing the same key name.
 |------------------------------|-------------------------------------------------------------------|--------------------------------------------------------------|
 | `items`                      | `List[ListboxItem]`                                               | Full list passed in `__init__`                               |
 | `currentitem`                | property → `Optional[ListboxItem]`                                | Currently selected item                                      |
-| `currentindex`               | property → `int`                                                  | Index into the current page (0-based)                        |
+| `currentindex`               | property → `int`                                                  | Zero-based index into the current page's column-major item sequence |
 | `curpage`                    | property → `int`                                                  | Current page (0-based)                                       |
-| `pos`                        | `int`                                                             | Cursor position within the current page                      |
+| `pos`                        | `int`                                                             | Zero-based item position in the complete item list            |
 | `prompt`                     | `str`                                                             | Set inside `run(prompt)`                                     |
 | `key_handlers`               | `Dict[str, Callable[[], bool | Optional[ListboxResult]]]`         | Effective key → handler mapping                              |
 | `fetchitems() -> List[ListboxItem]` | method                                                   | Returns items for the current page; override in subclass     |
@@ -78,11 +79,13 @@ passing the same key name.
 
 | Field                       | Type          | Default | Description                                                       |
 |-----------------------------|---------------|---------|-------------------------------------------------------------------|
-| `itemsperpage`              | `int`         | 20      | Number of items per page (disabled or otherwise)                  |
+| `itemsperpage`              | `int`         | 20      | Number of rows per column; page capacity is `itemsperpage × columns` |
 | `itemheight`                | `int`         | 1       | Uniform height of each item in rows                               |
 | `drawborder`                | `bool`        | `True`  | Draw the normal listbox frame                                     |
 | `drawshadow`                | `bool`        | `False` | Draw the offset shadow independently of the frame                  |
 | `shadow_offset`             | `tuple[int,int]` | `(-1,1)` | One-cell `(x,y)` shadow direction; components are -1, 0, or 1 |
+| `columns`                   | `int | "auto"` | 1       | Number of side-by-side columns, or choose a fitting count from terminal width |
+| `outerpadding`               | `int`         | 1       | Symmetric padding width when `listbox.outercolor` is set; 0 disables it |
 | `GETCH_TIMEOUT`             | `float`       | 0.25    | Key input timeout in seconds                                      |
 | `BOTTOM_BORDER_HEIGHT`      | `int`         | 1       | Height of the bottom border line                                  |
 | `CONTENT_PADDING`           | `int`         | 4       | Horizontal padding for item content (borders + spacing)           |
@@ -94,9 +97,53 @@ passing the same key name.
 | `custom_keys`               | `Dict[str, Callable[[], Optional[ListboxResult]]]` | `None` | Merged into `key_handlers` after the standard handlers |
 
 `drawborder` and `drawshadow` are independent. A shadow may be drawn even when the frame is hidden. Its color comes from
-the `shadowcolor` echo variable (default `#000000`); `shadow_offset=(-1, 1)` draws a one-cell shadow on the left and
-bottom. When a shadow adds rows, `itemsperpage` is reduced as needed to leave room for the shadow and prompt. The built-in
-row renderer honors these flags; a custom `ListboxItem.display` callback owns its own row decoration.
+the `shadowcolor` echo variable (default `#000000`). With the default `shadow_offset=(-1, 1)`, the shadow begins one cell
+left and one row below the complete frame. The top-left cell is left unshadowed; the bottom shadow spans the frame width,
+so its right edge is one cell short of the frame's right edge. When a shadow adds rows, `itemsperpage` is reduced as needed
+to leave room for the shadow and prompt. The built-in row renderer honors these flags; a custom
+`ListboxItem.display` callback owns its own row decoration.
+
+When a border is enabled, all four edges and corners remain visible whether or not a shadow is enabled. `shadow_offset`
+changes only the shadow's position; it does not hide any frame edge. Borderless mode remains borderless.
+
+## Echovars
+
+Listbox colors come from the interaction's `io.echo._skin` defaults. `Listbox.init()` is retained as a compatibility hook
+and does not reset a caller's theme overrides.
+
+| Echovar | Default | Use |
+|---------|---------|-----|
+| `listbox.boxcolor` | `{darkgreen}` | Frame characters |
+| `listbox.titlecolor` | `{inverse}` | Title text |
+| `listbox.item.normal` | `{white}` | Normal item cells |
+| `listbox.item.highlighted` | `{listbox.item.normal}{inverse}` | Selected item cells |
+| `listbox.item.disabled` | `{darkgray}` | Disabled item cells |
+| `listbox.outercolor` | `""` | Solid-block outer padding around the widget and shadow |
+| `listbox.outsidecolor` | `""` | Optional color for spaces outside the frame and shadow |
+| `listbox.insidecolor` | `""` | Optional color for non-item spaces inside the frame |
+| `listbox.bgcolor` | `""` | Legacy fallback when `listbox.insidecolor` is empty |
+| `shadowcolor` | `#000000` | Drop-shadow spaces filled with a background color |
+
+`outsidecolor` leaves the border and shadow colors untouched. `insidecolor` colors blank rows, title gaps, column gutters, and
+other interior spaces, but does not affect item cells or their padding. An empty `outsidecolor` or `insidecolor` disables
+that background. `listbox.insidecolor` takes precedence over the legacy `listbox.bgcolor` value. A nonempty `outercolor`
+adds `outerpadding` cells on all sides of the complete widget footprint, including any shadow; it is the outermost color
+layer. The padding is clamped to the available terminal width, and its top/bottom rows are included in visible-row sizing.
+`outercolor` is applied to `{solidblock}` glyphs. `shadowcolor` fills spaces: RGB values are emitted as foreground plus
+`{inverse}`, and a foreground echo color token is followed by `{inverse}`, making the chosen color the visible background.
+The offset gaps immediately surrounding a shadow use `outercolor`, not `outsidecolor`. For the default left/bottom shadow,
+the one-cell lower-right offset gap is followed by the configured outer padding.
+Set `listbox.outercolor` before constructing the widget to enable the outer layer; set `outerpadding=0` to disable it.
+Without a shadow, the outer layer directly abuts the frame; with a shadow, it encloses the shadow footprint.
+
+`itemsperpage` is the number of item rows in each column. The default `columns=1` preserves the original layout. Multi-column
+pages are filled column-major (the first `itemsperpage` items fill column one, then column two). Column widths are computed
+from the available content width, with a one-cell gap between columns. An integer column count is clamped to the number that
+can fit. `columns="auto"` estimates the widest item using rendered terminal-cell lengths, fits as many such columns as the
+content width allows, and caps the count to the columns needed for the current items and row count. Multi-column mode uses
+the built-in item renderer; items with a custom `ListboxItem.display` callback raise `TypeError` because callbacks own
+their row layout. `ListboxCursor` resolves `columns="auto"` to one column because it has no items available to measure at
+construction time.
 
 `note: listbox_next` is a UI widget component, not a bbsengine6
 module. It is exempt from the standard lifecycle functions
@@ -109,12 +156,13 @@ module. It is exempt from the standard lifecycle functions
 | `KEY_ESC`        | `_handle_key_esc`    | Returns `ListboxResult("cancelled")`                                  |
 | `X` / `x`        | `_handle_key_esc`    | Reserved cancel shortcut; same result as Escape                        |
 | `KEY_ENTER`      | `_handle_key_enter`  | Returns `ListboxResult("selected", currentitem)`; `False` if disabled  |
-| `KEY_UP`         | `_handle_key_up`     | Previous enabled item (skip disabled; wrap to previous page)           |
-| `KEY_DOWN`       | `_handle_key_down`   | Next enabled item (skip disabled; wrap to next page)                  |
+| `KEY_UP`         | `_handle_key_up`     | Previous enabled item (skip disabled; multi-column order is column-major) |
+| `KEY_DOWN`       | `_handle_key_down`   | Next enabled item (skip disabled; move to next page at page end)       |
 | `KEY_PAGEUP`     | `_handle_key_pageup` | Previous page                                                          |
 | `KEY_PAGEDOWN`   | `_handle_key_pagedown` | Next page                                                           |
-| `KEY_HOME`       | `_handle_key_home`   | First enabled item on the current page                                 |
-| `KEY_END`        | `_handle_key_end`    | Last enabled item on the current page                                  |
+| `KEY_HOME`       | `_handle_key_home`   | First enabled item on the current column (page in one-column mode)     |
+| `KEY_END`        | `_handle_key_end`    | Last enabled item on the current column (page in one-column mode)      |
+| `KEY_LEFT` / `KEY_RIGHT` | `_handle_key_left` / `_handle_key_right` | Neighboring column, preserving row when possible (registered only when `columns > 1`) |
 
 Disabled items remain in the rendered page using the disabled item style; navigation skips them without removing their
 rows. When `KEY_DOWN` skips one or more disabled rows, the cursor paint advances by the skipped row count (multiplied by
@@ -127,21 +175,16 @@ cannot be overridden; callers can map cancellation to a default action.
 
 ## Item colors
 
-The `itemcolors` dict determines per-item color:
+The renderer reads per-item colors from echo runtime variables:
 
-```python
-itemcolors = {
-    "disabled":   "{bggray}",
-    "highlighted": "{bgwhite}{black}",
-    "normal":     "{normalcolor}",
-}
-```
+| State | Echovar |
+|-------|---------|
+| Disabled | `listbox.item.disabled` |
+| Highlighted | `listbox.item.highlighted` |
+| Normal | `listbox.item.normal` |
 
-Render logic:
-
-- Disabled item → `itemcolors["disabled"]`; `io.setvar("cic", itemcolors["disabled"])`.
-- Highlighted item → `itemcolors["highlighted"]`; `io.setvar("cic", itemcolors["highlighted"])`.
-- Otherwise → `itemcolors["normal"]`; `io.setvar("cic", itemcolors["normal"])`.
+These are supplied by `io.echo._skin` and can be overridden with `io.setvar()` before drawing the widget. The listbox's
+`init()` compatibility hook does not reset those overrides.
 
 ## Width and height math
 
@@ -164,10 +207,9 @@ Border layout:
   set): `_display_middle_border()` — `"{rtee}{hline}{ltee}"`.
 - **Top border** (when no title): `_display_top_border()` —
   `"{ulcorner}{hline}{urcorner}"`.
-- **Content area**: `itemsperpage` lines, each item rendered with
-  `itemheight` rows. `{cic}` is the color; `{/all}` resets before
-  the right border. Fewer items than `itemsperpage` → padded with
-  blank lines.
+- **Content area**: `itemsperpage` rows per column, each item rendered with
+  `itemheight` terminal rows. In multi-column mode each visual row contains
+  one item cell per column. Unused cells and rows are padded with blanks.
 - **Bottom border**: `_display_bottom_border()` — `"{llcorner}{hline}{lrcorner}"`.
 
 Content height (excluding borders) = `itemsperpage × itemheight`.
@@ -220,22 +262,32 @@ For non-standard keys, `onkey` delegates to
 (key handled) or `False` (key not handled → bell). Common uses:
 `'e'` for edit, `'d'` for delete, `'r'` for refresh.
 
-## Multi-column (future)
+## Multi-column
 
-`bbsengine6/listbox_feature_multicolumn.md` describes a multi-column
-layout extension:
+Set `columns` to a positive integer or `"auto"` to render side-by-side columns.
+An integer count is clamped when the terminal is too narrow; `"auto"` picks a
+count from terminal width and the widest rendered item. Each page
+contains `itemsperpage × columns` items, so `itemsperpage` continues to mean
+rows rather than total item count. The current selection and `pos` remain
+zero-based and refer to the column-major sequence of items on the page / in
+the complete item list.
 
-- column count of at least one, with "as many as fit" opt-in
-- column width = `max(rendered_length(item)) + 1` for that column
-- single column → unchanged behavior (each item fills the row)
-- two or more columns:
-  - `KEY_DOWN` at the bottom of a column → next column's item 0
-  - last item on last column → next page (bell if no next page)
-  - `KEY_RIGHT` / `KEY_LEFT` move to the column to the right/left
-    (with wrap); row is preserved
-  - `KEY_END` → last item of current column
-  - `KEY_HOME` → first item of current column
+- `KEY_UP` / `KEY_DOWN` follow column-major item order, skipping disabled
+  items. Moving down from a column's last row reaches the next column's first
+  item; moving past the final page advances to the next page.
+- `KEY_LEFT` / `KEY_RIGHT` move to the adjacent column and wrap across the
+  outer columns. They preserve the row when possible, choosing the nearest
+  enabled row in a partial or disabled target column.
+- `KEY_HOME` / `KEY_END` select the first / last enabled item in the active
+  column.
+- `KEY_PAGEUP` / `KEY_PAGEDOWN` move between pages, selecting the first / last
+  enabled item on the destination page.
+- Border and drop-shadow rendering remain independent of the number of
+  columns.
 
-The multi-column layout is not yet implemented in
-`bbsengine6.listbox`. The single-column widget above is the only
-live surface.
+`ListboxCursor` supports explicit integer column counts and fetches
+`itemsperpage × columns` records per page. Its `columns="auto"` resolves to one
+column because a lazy cursor has no items available yet to measure.
+
+The standalone visual and interaction example is
+`py/src/demo_listbox_appearance.py`; its `.spec` documents the run flow.
