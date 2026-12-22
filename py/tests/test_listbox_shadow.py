@@ -158,7 +158,11 @@ def test_shadow_disabled_keeps_all_frame_edges():
 @pytest.mark.parametrize("drawborder", [True, False])
 def test_bottom_shadow_tracks_frame_width_with_left_offset(drawborder):
     widget, rendered = _render(drawshadow=True, drawborder=drawborder)
-    menu_width = widget.contentwidth + (4 if drawborder else 0)
+    menu_width = (
+        widget.contentwidth
+        + 2 * widget.innerpadding
+        + (2 if drawborder else 0)
+    )
 
     assert rendered_length(rendered[-1]) == menu_width + 1
 
@@ -171,7 +175,7 @@ def test_borderless_no_shadow_no_outer_fills_full_terminal_width():
     )
     item_rows = [line for line in rendered if "one" in line or "two" in line]
 
-    assert widget.contentwidth == 80
+    assert widget.contentwidth == 80 - 2 * widget.innerpadding
     assert len(item_rows) == 2
     assert all(rendered_length(line) == 80 for line in item_rows)
 

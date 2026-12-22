@@ -49,6 +49,8 @@ Listbox(
     drawshadow: bool = False,
     shadow_offset: tuple[int, int] = (-1, 1),
     columns: int | Literal["auto"] = 1,
+    outerpadding: int = 1,
+    innerpadding: int = 1,
     **kwargs,
 ) -> None
 ```
@@ -86,6 +88,7 @@ passing the same key name.
 | `shadow_offset`             | `tuple[int,int]` | `(-1,1)` | One-cell `(x,y)` shadow direction; components are -1, 0, or 1 |
 | `columns`                   | `int | "auto"` | 1       | Number of side-by-side columns, or choose a fitting count from terminal width |
 | `outerpadding`               | `int`         | 1       | Symmetric padding width when `listbox.outercolor` is set; 0 disables it |
+| `innerpadding`               | `int`         | 1       | Spaces between frame rails and item content, or the outer edge and items when borderless |
 | `GETCH_TIMEOUT`             | `float`       | 0.25    | Key input timeout in seconds                                      |
 | `BOTTOM_BORDER_HEIGHT`      | `int`         | 1       | Height of the bottom border line                                  |
 | `CONTENT_PADDING`           | `int`         | 4       | Horizontal padding for item content (borders + spacing)           |
@@ -188,21 +191,19 @@ These are supplied by `io.echo._skin` and can be overridden with `io.setvar()` b
 
 ## Width and height math
 
-```
-terminalwidth = terminal.width()
-contentwidth  = terminalwidth - BORDER_WIDTH_LEFT - BORDER_WIDTH_RIGHT
-totalwidth    = contentwidth + BORDER_WIDTH_LEFT + BORDER_WIDTH_RIGHT
-hline         = "{hline:" + str(contentwidth - BORDER_CORNER_WIDTH) + "}"
-```
-
-Left border: `" {vline} "` (BORDER_WIDTH_LEFT chars). Right border:
-same shape, BORDER_WIDTH_RIGHT chars. The asymmetric border widths
-let a caller intentionally bias left vs right content.
+With a border, each item row has `innerpadding` spaces between each vertical
+rail and the item cell. The frame width is
+`contentwidth + 2 * innerpadding + 2`; the horizontal rule contains
+`contentwidth + 2 * innerpadding` cells between its corners. Setting
+`innerpadding=0` places item content directly against the rails. When
+`drawborder=False`, the same padding remains as leading/trailing space between
+the display edge (or outer area) and item content. With no shadow or outer
+padding, borderless content width is `terminalwidth - 2 * innerpadding`.
 
 Border layout:
 
-- **Title box** (when `title` is set): 4 lines — top border, blank,
-  centered title, blank.
+- **Title box** (when `title` is set): top border, centered title row, and
+  middle separator.
 - **Middle border** (between title box and content when title is
   set): `_display_middle_border()` — `"{rtee}{hline}{ltee}"`.
 - **Top border** (when no title): `_display_top_border()` —

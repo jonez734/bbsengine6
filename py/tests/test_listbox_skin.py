@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from bbsengine6 import listbox as listbox_module
+from bbsengine6.io.echo import rendered_length
 from bbsengine6.listbox import Listbox, ListboxItem
 
 pytestmark = pytest.mark.unit
@@ -20,6 +21,7 @@ def _render(
     items=None,
     itemsperpage=2,
     columns=1,
+    innerpadding=1,
     shadow_offset=(-1, 1),
     colors=None,
     outerpadding=1,
@@ -55,6 +57,7 @@ def _render(
             ],
             itemsperpage=itemsperpage,
             columns=columns,
+            innerpadding=innerpadding,
             outerpadding=outerpadding,
             itemheight=itemheight,
             drawborder=drawborder,
@@ -161,9 +164,13 @@ def test_insidecolor_paints_multicolumn_gutters_not_item_cells():
         colors={"listbox.insidecolor": "{bggray}"},
     )
     item_row = next(line for line in rendered if "one" in line)
+    item_start = item_row.index("{listbox.item.highlighted}")
+    item_end = item_row.index("{/all}", item_start)
 
-    assert item_row.index("one") < item_row.index("{bggray}")
-    assert "{listbox.item.highlighted}one" in item_row
+    assert "{bggray}" in item_row[:item_start]
+    assert "{listbox.item.highlighted}one" in item_row[item_start:item_end]
+    assert "{bggray}" not in item_row[item_start:item_end]
+    assert "{bggray}" in item_row[item_end:]
 
 
 def test_outerpadding_is_disabled_when_outercolor_is_empty():
@@ -194,7 +201,7 @@ def test_outerpadding_surrounds_widget_and_shadow_with_configured_width(drawbord
     )
 
     assert widget.outerpadding == 2
-    assert widget.contentwidth == (71 if drawborder else 75)
+    assert widget.contentwidth == (71 if drawborder else 73)
     assert widget.totalwidth == 80
     assert rendered[:2] == [padding_row, padding_row]
     assert rendered[-2:] == [padding_row, padding_row]
@@ -239,7 +246,55 @@ def test_borderless_highlight_resets_before_outercolor(drawshadow):
     item_row = next(line for line in rendered if "one" in line)
 
     assert "{cic}one" in item_row
-    assert "{/all}{bgmagenta}{solidblock}{/all}" in item_row
+    assert "{/all} {bgmagenta}{solidblock}{/all}" in item_row
+
+
+@pytest.mark.parametrize("innerpadding", [0, 1, 3])
+def test_innerpadding_controls_spacing_inside_frame(innerpadding):
+    widget, rendered = _render(
+        drawshadow=False,
+        drawborder=True,
+        innerpadding=innerpadding,
+        outerpadding=0,
+        items=[ListboxItem(content="one")],
+        itemsperpage=1,
+    )
+    item_row = next(line for line in rendered if "one" in line)
+    left_border = "{listbox.boxcolor}{vline}"
+    left_border_end = item_row.index(left_border) + len(left_border)
+    right_suffix = " " * innerpadding + "{/all}{listbox.boxcolor}{vline}{/all}"
+
+    assert widget.innerpadding == innerpadding
+    assert widget.contentwidth == 80 - 4 - 2 * innerpadding
+    assert item_row[left_border_end : left_border_end + innerpadding] == " " * innerpadding
+    assert item_row.index("{cic}one") - left_border_end == innerpadding
+    assert item_row.endswith(right_suffix)
+    assert widget.hline == f"{{hline:{widget.contentwidth + 2 * innerpadding}}}"
+
+
+@pytest.mark.parametrize("innerpadding", [0, 1, 3])
+def test_innerpadding_is_handled_when_border_is_disabled(innerpadding):
+    widget, rendered = _render(
+        drawborder=False,
+        drawshadow=False,
+        innerpadding=innerpadding,
+        outerpadding=0,
+        title="",
+        items=[ListboxItem(content="one")],
+        itemsperpage=1,
+    )
+    item_row = next(line for line in rendered if "one" in line)
+
+    assert widget.innerpadding == innerpadding
+    assert widget.contentwidth == 80 - 2 * innerpadding
+    assert item_row.startswith(" " * innerpadding + "{cic}one")
+    assert rendered_length(item_row) == 80
+
+
+@pytest.mark.parametrize("innerpadding", [-1, True, 1.5])
+def test_innerpadding_requires_a_nonnegative_integer(innerpadding):
+    with pytest.raises(ValueError, match="innerpadding must be a nonnegative integer"):
+        _render(innerpadding=innerpadding)
 
 
 def test_outerpadding_surrounds_top_right_shadow():

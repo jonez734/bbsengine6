@@ -71,6 +71,7 @@ class Listbox:
         shadow_offset: tuple[int, int] = (-1, 1),
         columns: Union[int, str] = 1,
         outerpadding: int = 1,
+        innerpadding: int = 1,
         **kwargs: Any,
     ) -> None:
         auto_columns = columns == "auto"
@@ -78,6 +79,8 @@ class Listbox:
             raise ValueError("columns must be a positive integer or 'auto'")
         if type(outerpadding) is not int or outerpadding < 0:
             raise ValueError("outerpadding must be a nonnegative integer")
+        if type(innerpadding) is not int or innerpadding < 0:
+            raise ValueError("innerpadding must be a nonnegative integer")
         self.args = args
         self.title = title
         self.itemsperpage = itemsperpage
@@ -85,6 +88,7 @@ class Listbox:
         self.columns = 1 if auto_columns else columns
         self.auto_columns = auto_columns
         self.drawborder = bool(drawborder)
+        self.innerpadding = innerpadding
         self.drawshadow = bool(drawshadow)
         self.shadow_offset = self._validate_shadow_offset(shadow_offset)
         self.items = items if items is not None else []
@@ -102,25 +106,33 @@ class Listbox:
 
         self.terminalwidth = io.terminal.width()  # type: ignore
         regular_base_width = (
-            self.BORDER_WIDTH_LEFT + self.BORDER_WIDTH_RIGHT
+            4 + 2 * self.innerpadding
             if self.drawborder
-            else 2
+            else 2 + 2 * self.innerpadding
         )
         outer_color_enabled = bool(io.getvar("listbox.outercolor", ""))
         base_width = regular_base_width - int(
             self.drawshadow and self.shadow_offset[0] <= 0
         )
         if not self.drawborder and not self.drawshadow:
-            base_width = 0
+            base_width = 2 * self.innerpadding
         if outer_color_enabled and outerpadding > 0 and not self.drawshadow:
-            base_width = self.BORDER_CORNER_WIDTH * 2 if self.drawborder else 0
+            base_width = (
+                self.BORDER_CORNER_WIDTH + 2 * self.innerpadding
+                if self.drawborder
+                else 2 * self.innerpadding
+            )
         max_outerpadding = max(0, (self.terminalwidth - base_width - 1) // 2)
         if outer_color_enabled:
             self.outerpadding = min(outerpadding, max_outerpadding)
         else:
             self.outerpadding = 0
         if self.outerpadding == 0 and not self.drawshadow:
-            base_width = regular_base_width if self.drawborder else 0
+            base_width = (
+                regular_base_width
+                if self.drawborder
+                else 2 * self.innerpadding
+            )
         self.contentwidth = (
             self.terminalwidth - base_width - 2 * self.outerpadding
         )
@@ -130,7 +142,7 @@ class Listbox:
         ##            level="debug",
         ##        )
         self.totalwidth = self.contentwidth + base_width + 2 * self.outerpadding
-        self.hline = f"{{hline:{self.contentwidth + self.BORDER_CORNER_WIDTH}}}"
+        self.hline = f"{{hline:{self.contentwidth + 2 * self.innerpadding}}}"
 
         if self.drawshadow:
             self.itemsperpage = self._fit_itemsperpage(itemsperpage)
@@ -291,7 +303,11 @@ class Listbox:
         outside_color = io.getvar("listbox.outsidecolor", "")
         if not outside_color and not self.outerpadding:
             return ""
-        frame_width = self.contentwidth + (4 if self.drawborder else 0)
+        frame_width = (
+            self.contentwidth + 2 * self.innerpadding + 2
+            if self.drawborder
+            else self.contentwidth + 2 * self.innerpadding
+        )
         row_width = min(self.totalwidth, self.terminalwidth)
         remaining = max(0, row_width - self.outerpadding - 1 - frame_width)
         outside_width = max(0, remaining - self.outerpadding)
@@ -481,11 +497,25 @@ class Listbox:
             )
             if self.drawborder:
                 left_visible, right_visible, _, _ = self._frame_edges()
-                left_edge = "{listbox.boxcolor}{vline} " if left_visible else "  "
-                right_edge = " {/all}{listbox.boxcolor}{vline}" if right_visible else "  "
+                left_edge = (
+                    "{listbox.boxcolor}{vline}" + " " * self.innerpadding
+                    if left_visible
+                    else " " * (self.innerpadding + 1)
+                )
+                right_edge = (
+                    " " * self.innerpadding + "{/all}{listbox.boxcolor}{vline}"
+                    if right_visible
+                    else " " * (self.innerpadding + 1)
+                )
                 row = f"{self._row_prefix(top_row=top_row)}{left_edge}{{cic}}{padded}{right_edge}"
             else:
-                row = f"{self._row_prefix(top_row=top_row)}{{cic}}{padded}{{/all}}"
+                border_padding = self._color_spaces(
+                    self._inside_color(), self.innerpadding
+                )
+                row = (
+                    f"{self._row_prefix(top_row=top_row)}{border_padding}"
+                    f"{{cic}}{padded}{{/all}}{border_padding}"
+                )
             io.echo(f"{row}{self._row_suffix()}{{/all}}", wordwrap=False)
 
     @staticmethod
@@ -548,11 +578,23 @@ class Listbox:
         row = self._row_prefix(top_row=top_row)
         if self.drawborder:
             left_visible, right_visible, _, _ = self._frame_edges()
-            row += "{listbox.boxcolor}{vline} " if left_visible else "  "
+            row += (
+                "{listbox.boxcolor}{vline}" + " " * self.innerpadding
+                if left_visible
+                else " " * (self.innerpadding + 1)
+            )
+        else:
+            row += self._color_spaces(self._inside_color(), self.innerpadding)
         gutter = self._color_spaces(self._inside_color(), 1)
         row += gutter.join(cells)
         if self.drawborder:
-            row += " {/all}{listbox.boxcolor}{vline}" if right_visible else "  "
+            row += (
+                " " * self.innerpadding + "{/all}{listbox.boxcolor}{vline}"
+                if right_visible
+                else " " * (self.innerpadding + 1)
+            )
+        else:
+            row += self._color_spaces(self._inside_color(), self.innerpadding)
         row += self._row_suffix()
         io.echo(f"{row}{{/all}}", wordwrap=False)
 
@@ -564,7 +606,8 @@ class Listbox:
                 and line_index == 0
             )
             inside_spaces = self._color_spaces(
-                self._inside_color(), self.contentwidth + (2 if self.drawborder else 0)
+                self._inside_color(),
+                self.contentwidth + (2 * self.innerpadding if self.drawborder else 0),
             )
             if self.drawborder:
                 left_visible, right_visible, _, _ = self._frame_edges()
@@ -572,7 +615,13 @@ class Listbox:
                 right_edge = "{listbox.boxcolor}{vline}" if right_visible else " "
                 row = f"{self._row_prefix(top_row=top_row)}{left_edge}{inside_spaces}{right_edge}"
             else:
-                row = f"{self._row_prefix(top_row=top_row)}{inside_spaces}"
+                border_padding = self._color_spaces(
+                    self._inside_color(), self.innerpadding
+                )
+                row = (
+                    f"{self._row_prefix(top_row=top_row)}{border_padding}"
+                    f"{inside_spaces}{border_padding}"
+                )
             io.echo(f"{row}{self._row_suffix()}{{/all}}", wordwrap=False)
 
     def _display_plain_title(self) -> None:
@@ -583,9 +632,11 @@ class Listbox:
         inside_color = self._inside_color()
         io.echo(
             f"{self._row_prefix(top_row=True)}"
+            f"{self._color_spaces(inside_color, self.innerpadding)}"
             f"{self._color_spaces(inside_color, left_padding)}"
             f"{{listbox.titlecolor}}{self.title}{{/all}}"
             f"{self._color_spaces(inside_color, right_padding)}"
+            f"{self._color_spaces(inside_color, self.innerpadding)}"
             f"{self._row_suffix()}{{/all}}",
             wordwrap=False,
         )
@@ -603,9 +654,9 @@ class Listbox:
         right_edge = "{listbox.boxcolor}{vline}" if right_visible else " "
         io.echo(
             f"{self._row_prefix(top_row=not top_visible)}{left_edge}"
-            f"{self._color_spaces(inside_color, left_padding + 1)}"
+            f"{self._color_spaces(inside_color, left_padding + self.innerpadding)}"
             f"{{listbox.titlecolor}}{self.title}{{/all}}"
-            f"{self._color_spaces(inside_color, right_padding + 1)}"
+            f"{self._color_spaces(inside_color, right_padding + self.innerpadding)}"
             f"{right_edge}{self._row_suffix()}{{/all}}",
             wordwrap=False,
         )
@@ -644,7 +695,11 @@ class Listbox:
     def _display_shadow_line(self) -> None:
         outside_leading = max(0, 1 + self.shadow_offset[0])
         start = self.outerpadding + outside_leading
-        width = self.contentwidth + (4 if self.drawborder else 0)
+        width = (
+            self.contentwidth + 2 * self.innerpadding + 2
+            if self.drawborder
+            else self.contentwidth + 2 * self.innerpadding
+        )
         row_width = min(self.totalwidth, self.terminalwidth)
         width = min(width, max(0, row_width - start))
         if width:
