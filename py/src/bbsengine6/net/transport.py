@@ -1112,6 +1112,8 @@ class WebSocketServer:
                                 "code": "handler_error",
                                 "message": str(e),
                             }
+                            if message.get("request_id") is not None:
+                                error_resp["request_id"] = message["request_id"]
                             await websocket.send(json.dumps(error_resp))
                     elif self._services or self._default_service:
                         # Use service registry
@@ -1130,6 +1132,8 @@ class WebSocketServer:
                                 "code": "dispatch_error",
                                 "message": str(e),
                             }
+                            if message.get("request_id") is not None:
+                                error_resp["request_id"] = message["request_id"]
                             await websocket.send(json.dumps(error_resp))
                     else:
                         # No handler - echo back

@@ -11,8 +11,8 @@
 The `bbsengine6.console` package provides the interactive and
 non-interactive admin tools for the BBS engine: an interactive menu
 loop, member CRUD, member approval, session display, psql role
-display, database creation, and a single-line `bbsengine6-msg`-style
-subcommand dispatch.
+display, database creation, and a single-line `message inbox`
+dispatch.
 
 ## Contents
 
@@ -361,11 +361,12 @@ package does not ship it; that functionality is unimplemented and
 should be added as a new `bbsengine6.console.email` module when
 needed.
 
-**Messaging CLI.** The operator CLI for the messaging subsystem
-lives at `python -m bbsengine6.message` (subcommands `list-types`,
-`pending`, `unread`, `mark-read`, `mark-delivered`, `expunge`,
-`register-type`, `resolve`, `send`). It is **not** a console
-subcommand — see `handbook/specs/message.md` §CLI.
+**Messaging inbox.** Bed's `message inbox` subcommand and Lettered Olive's
+`message inbox` built-in dispatch to `bbsengine6.message.inbox`; F2 invokes
+the same module. Mutations are staged and saved as one Bed transaction;
+sysop-only operations are checked at commit. The locale-message tool named
+`msg` is not used by this feature. See `handbook/specs/message.md`
+§`message inbox`.
 
 **Notify subsystem (deleted).** `bbsengine6.console.notify` and the
 `bbsengine6.console.checknotify` / `checknotifyd` shims were part

@@ -14,6 +14,7 @@ so the contract is robust against such refactors.
 """
 
 import argparse
+from unittest.mock import patch
 
 import pytest
 
@@ -95,6 +96,87 @@ def test_getpool_uses_args_databasename():
     assert "host=localhost" in pool.conninfo
     assert "port=5432" in pool.conninfo
     assert "bbsengine6" not in pool.conninfo
+
+
+def test_getpool_rejects_needinfo_before_opening_pool():
+    """The unresolved sentinel must fail before psycopg starts background retries."""
+    from bbsengine6 import database
+
+    with pytest.raises(database.DatabaseConfigurationError, match="not configured") as exc:
+        database.getpool(_make_args(databasename="NEEDINFO"))
+
+    assert "NEEDINFO" in str(exc.value)
+    assert "--databasename" in str(exc.value)
+    assert _FakePool.instances == []
+
+
+def test_getpool_rejects_case_insensitive_needinfo_before_opening_pool():
+    from bbsengine6 import database
+
+    with pytest.raises(database.DatabaseConfigurationError, match="not configured"):
+        database.getpool(_make_args(databasename="needinfo"))
+
+    assert _FakePool.instances == []
+
+
+def test_connect_preserves_unconfigured_database_error():
+    """database.connect must not replace the actionable sentinel error."""
+    from bbsengine6 import database
+
+    with pytest.raises(database.DatabaseConfigurationError, match="NEEDINFO"):
+        with database.connect(_make_args(databasename="NEEDINFO")):
+            pytest.fail("an unresolved database must never reach connection checkout")
+
+    assert _FakePool.instances == []
+
+
+def test_connect_reports_target_and_redacts_password_on_checkout_failure():
+    from bbsengine6 import database
+    import psycopg
+
+    class _FailingPool:
+        def getconn(self):
+            raise psycopg.OperationalError(
+                "connection failed with password=supersecret"
+            )
+
+    args = _make_args(
+        databasename="zoid6test",
+        host="db.example.test",
+        port=5544,
+        user="bed_reader",
+        password="supersecret",
+    )
+    with patch.object(database, "getpool", return_value=_FailingPool()):
+        with pytest.raises(database.DatabaseConnectionError) as exc:
+            with database.connect(args):
+                pytest.fail("checkout failure must not yield a connection")
+
+    message = str(exc.value)
+    assert "zoid6test" in message
+    assert "db.example.test:5544" in message
+    assert "bed_reader" in message
+    assert "supersecret" not in message
+    assert "password=***" in message
+
+
+def test_connect_explains_pool_timeout_with_target():
+    from bbsengine6 import database
+    from psycopg_pool import PoolTimeout
+
+    class _TimedOutPool:
+        def getconn(self):
+            raise PoolTimeout("couldn't get a connection after 5.00 sec")
+
+    args = _make_args(databasename="zoid6test", host="db.example.test", port=5544)
+    with patch.object(database, "getpool", return_value=_TimedOutPool()):
+        with pytest.raises(database.DatabaseConnectionError) as exc:
+            with database.connect(args):
+                pytest.fail("pool timeout must be raised before yielding")
+
+    assert "zoid6test" in str(exc.value)
+    assert "db.example.test:5544" in str(exc.value)
+    assert "timed out waiting for PostgreSQL" in str(exc.value)
 
 
 def test_getpool_does_not_pick_up_env_default(monkeypatch):
@@ -213,16 +295,28 @@ def test_make_dsn_args_attr_takes_precedence_over_env(monkeypatch):
     assert "from_env_should_lose" not in dsn
 
 
-def test_getpool_uses_env_fallback_when_args_databasename_missing(monkeypatch):
-    """getpool must produce a valid DSN even when args has no
-    databasename attribute (caller skipped database.buildargs)."""
+def test_getpool_rejects_unresolved_default_when_args_has_no_databasename(monkeypatch):
+    """A missing DB name must not create a pool for the sentinel fallback."""
     from bbsengine6 import database
 
     monkeypatch.delenv("BBSENGINE6_DBNAME", raising=False)
     args = _EmptyArgs()
+
+    with pytest.raises(database.DatabaseConfigurationError, match="SENTINEL_DB"):
+        database.getpool(args)
+
+    assert _FakePool.instances == []
+
+
+def test_getpool_uses_environment_database_when_args_has_no_databasename(monkeypatch):
+    """A real environment setting remains a valid fallback for sparse args."""
+    from bbsengine6 import database
+
+    monkeypatch.setenv("BBSENGINE6_DBNAME", "env_configured_db")
+    args = _EmptyArgs()
     pool = database.getpool(args)
 
-    assert "dbname=SENTINEL_DB" in pool.conninfo
+    assert "dbname=env_configured_db" in pool.conninfo
     assert "host=SENTINEL_HOST" in pool.conninfo
     assert "port=6543" in pool.conninfo
 

@@ -179,6 +179,8 @@ def access(args: argparse.Namespace, op: str, /, **kwargs: Any) -> bool:
                         (a sysop may send as anyone)
       "reply"        -- reply to a message; the replier must be the session member
                         (a sysop may reply as anyone)
+      "commit"       -- atomically apply a bounded inbox batch; each operation
+                        is checked against the session and the database function
 
     Required kwargs (both optional, both default to "deny"):
       session : bed.api.session.SessionState (or any object with
@@ -223,5 +225,45 @@ def access(args: argparse.Namespace, op: str, /, **kwargs: Any) -> bool:
         if getattr(session, "is_sysop", False):
             return True
         return _moniker_eq(getattr(session, "moniker", None), sender)
+
+    if op == "commit":
+        target = (message.get("moniker") or "").strip()
+        if not target or (not getattr(session, "is_sysop", False)
+                          and not _moniker_eq(getattr(session, "moniker", None), target)):
+            return False
+        operations = message.get("operations")
+        if not isinstance(operations, list) or not operations or len(operations) > 100:
+            return False
+        actor = getattr(session, "moniker", None)
+        is_sysop = bool(getattr(session, "is_sysop", False))
+        for item in operations:
+            if not isinstance(item, dict):
+                return False
+            child_op = item.get("op")
+            if child_op in ("mark_read", "mark_delivered"):
+                target = item.get("moniker") or actor
+                if not target or (not is_sysop and not _moniker_eq(actor, target)):
+                    return False
+            elif child_op == "send":
+                sender = item.get("sender") or actor
+                if not sender or (not is_sysop and not _moniker_eq(actor, sender)):
+                    return False
+                recipients = item.get("recipients") or []
+                if not isinstance(recipients, list) or not recipients:
+                    return False
+                if not is_sysop and any(
+                    isinstance(r, str) and r.strip().lower() == "@everyone"
+                    for r in recipients
+                ):
+                    return False
+            elif child_op == "reply":
+                if not actor or not item.get("message_id"):
+                    return False
+            elif child_op in ("expunge", "register_type"):
+                if not is_sysop:
+                    return False
+            else:
+                return False
+        return True
 
     return False

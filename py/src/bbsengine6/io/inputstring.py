@@ -15,7 +15,7 @@ from .const import (
 )
 from .echo import echo, rendered_length, echo_traceback
 from .inputorigin import input_origin
-from .getch import getch_str as getch
+from .getch import dispatch_global_message_key, getch_str as getch
 from .common import (
     get_cursor_position,
     _current_stream_lock,
@@ -1719,8 +1719,13 @@ def _inputstring_body(
                 timeout=settings.get("inputstring_getch_timeout_seconds"),
                 fire_events=True,
                 check_notifications=False,
+                dispatch_message_key=False,
             )
         if ch is None:
+            continue
+        if ch == "KEY_F2" and dispatch_global_message_key():
+            _current_display_str = None
+            _set_input_dirty(True)
             continue
         if isinstance(ch, str) and ch.startswith("PASTE:"):
             # Bracketed paste: the body goes back on the queue, in order, so the

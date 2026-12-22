@@ -8,6 +8,8 @@ import termios
 import time
 import queue
 import threading
+import contextlib
+import contextvars
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, List
@@ -24,6 +26,43 @@ from .common import (  # noqa: E402
     _in_raw_session,
     _restore_cooked,
 )
+
+
+_MESSAGE_KEY_HANDLER: contextvars.ContextVar[Optional[Callable[[], Any]]] = contextvars.ContextVar(
+    "bbsengine6_message_key_handler", default=None
+)
+_MESSAGE_KEY_HANDLER_SUSPENDED: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "bbsengine6_message_key_handler_suspended", default=0
+)
+
+
+@contextlib.contextmanager
+def use_message_key_handler(handler: Callable[[], Any]):
+    """Install the foreground F2 action for modern input calls in this context."""
+    token = _MESSAGE_KEY_HANDLER.set(handler)
+    try:
+        yield
+    finally:
+        _MESSAGE_KEY_HANDLER.reset(token)
+
+
+@contextlib.contextmanager
+def suspend_message_key_handler():
+    """Temporarily prevent F2 from recursively launching the active inbox."""
+    token = _MESSAGE_KEY_HANDLER_SUSPENDED.set(_MESSAGE_KEY_HANDLER_SUSPENDED.get() + 1)
+    try:
+        yield
+    finally:
+        _MESSAGE_KEY_HANDLER_SUSPENDED.reset(token)
+
+
+def dispatch_global_message_key() -> bool:
+    """Run the active foreground F2 handler once; return False if none is active."""
+    handler = _MESSAGE_KEY_HANDLER.get()
+    if handler is None or _MESSAGE_KEY_HANDLER_SUSPENDED.get() > 0:
+        return False
+    handler()
+    return True
 
 
 def _restore_tty():
@@ -1459,6 +1498,7 @@ def getch_str(
     check_notifications: bool = True,
     idle: "Callable[[], None] | None" = None,
     impl: "str | None" = None,
+    dispatch_message_key: bool = True,
     **kwargs,
 ) -> str | None:
     """Read one key with the byte-at-a-time reader (existing behavior).
@@ -1473,11 +1513,12 @@ def getch_str(
     if impl == "utf8":
         return getch_utf8(
             timeout=timeout, debug=debug, fire_events=fire_events,
-            check_notifications=check_notifications, idle=idle, **kwargs,
+            check_notifications=check_notifications, idle=idle,
+            dispatch_message_key=dispatch_message_key, **kwargs,
         )
     if impl != "str":
         raise ValueError(f"unknown getch impl {impl!r}")
-    return _getch_core(
+    result = _getch_core(
         _read_one_str,
         "getch_str",
         timeout=timeout,
@@ -1487,6 +1528,9 @@ def getch_str(
         idle=idle,
         **kwargs,
     )
+    if result == "KEY_F2" and dispatch_message_key and dispatch_global_message_key():
+        return None
+    return result
 
 
 def getch_utf8(
@@ -1496,6 +1540,7 @@ def getch_utf8(
     check_notifications: bool = True,
     idle: "Callable[[], None] | None" = None,
     impl: "str | None" = None,
+    dispatch_message_key: bool = True,
     **kwargs,
 ) -> str | None:
     """Read one key with the drain-and-decode reader.
@@ -1503,7 +1548,7 @@ def getch_utf8(
     Same return contract as getch_str(). Emits events with source_func="getch_utf8".
     impl is accepted for signature symmetry and ignored here.
     """
-    return _getch_core(
+    result = _getch_core(
         _read_drained_utf8,
         "getch_utf8",
         pending=_pop_utf8_pending,
@@ -1514,6 +1559,9 @@ def getch_utf8(
         idle=idle,
         **kwargs,
     )
+    if result == "KEY_F2" and dispatch_message_key and dispatch_global_message_key():
+        return None
+    return result
 
 
 # ---------------------------------------------------------------------------

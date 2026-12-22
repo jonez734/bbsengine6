@@ -53,6 +53,11 @@ with warnings.catch_warnings():
     from .getch import set_notification_bell
     from .getch import getch_utf8
     from .getch import set_getch_impl, get_getch_impl
+    from .getch import (
+        dispatch_global_message_key,
+        suspend_message_key_handler,
+        use_message_key_handler,
+    )
 
     from .inputcompleter import inputcompleter
     from .completemoniker import completemoniker
@@ -124,6 +129,9 @@ __all__ = [
     "getch_utf8",
     "set_getch_impl",
     "get_getch_impl",
+    "dispatch_global_message_key",
+    "suspend_message_key_handler",
+    "use_message_key_handler",
     "getterminalwidth",
     "getterminalheight",
     "install_signal_handlers",

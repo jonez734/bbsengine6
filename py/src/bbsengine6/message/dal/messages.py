@@ -117,6 +117,8 @@ def list_pending_page(
             "status": row[9],
             "datedelivered": row[10],
             "dateread": row[11],
+            "reply_required": row[12],
+            "reply_options": row[13] or [],
         }
         for row in rows
     ]

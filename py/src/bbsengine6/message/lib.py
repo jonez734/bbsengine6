@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 from dataclasses import dataclass
 from bbsengine6.database import getpool  # re-exported for @patch() in tests
@@ -46,15 +47,26 @@ def _resolve_db(database: Optional[str] = None, args: Any = None) -> str:
     return _default_db()
 
 
-def _make_args(database: str) -> Any:
+def _make_args(database: str, *, source_args: Any = None) -> Any:
     """Create args object for database functions.
 
     Populates the standard connection fields (host/port/user/password/
     schema) with the same env-var fallbacks used by
     ``bbsengine6.database.buildargs`` so that a downstream ``getpool``
     call sees a complete namespace instead of bare ``database``/
-    ``databasename`` attrs.
+    ``databasename`` attrs. When ``source_args`` is supplied, preserve its
+    resolved connection settings so callers such as Bed do not silently
+    switch to the message module's standalone DB defaults.
     """
+
+    if source_args is not None:
+        source_database = _db_from_args(source_args)
+        if source_database is not None and str(source_database) == str(database):
+            return source_args
+        args = copy.copy(source_args)
+        args.database = database
+        args.databasename = database
+        return args
 
     class _Args:
         pass

@@ -46,6 +46,89 @@ BBSENGINE6_DBHOST_DEFAULT: str = "localhost"
 #: source supplies one. Coerced to ``int`` at the call site.
 BBSENGINE6_DBPORT_DEFAULT: int = 5432
 
+
+class DatabaseConfigurationError(ValueError):
+    """Raised when required PostgreSQL connection settings are unresolved."""
+
+
+class DatabaseConnectionError(RuntimeError):
+    """Raised when a configured PostgreSQL connection cannot be obtained."""
+
+
+def require_database_name(
+    args: Any = None,
+    *,
+    database: str | None = None,
+    config: Mapping[str, Any] | None = None,
+    setting: str = "PostgreSQL database",
+    **kwargs: Any,
+) -> str:
+    """Resolve and validate a database name before attempting a connection.
+
+    ``NEEDINFO`` is a shipped configuration sentinel, not a database name.
+    Keeping this check at connection boundaries prevents psycopg's pool from
+    retrying a request with an obviously unresolved target and later surfacing
+    only a generic pool timeout.
+    """
+    resolved = database
+    if resolved is None:
+        resolved = _resolve_db_settings(args, kwargs, config, "dbname")
+    name = str(resolved or "").strip()
+    sentinel_names = {"needinfo", str(BBSENGINE6_DBNAME_DEFAULT).strip().casefold()}
+    if not name or name.casefold() in sentinel_names:
+        raise DatabaseConfigurationError(
+            f"{setting} is not configured (resolved database name {resolved!r}). "
+            "Set a real database name in database.name/database.dsn or pass "
+            "--databasename; do not use NEEDINFO."
+        )
+    return name
+
+
+def _database_target(args: Any, database_name: str | None = None) -> str:
+    """Describe a DB target without exposing its password."""
+    name = database_name
+    if name is None:
+        name = _resolve_db_settings(args, {}, None, "dbname")
+    host = _resolve_db_settings(args, {}, None, "host") or "<default>"
+    port = _resolve_db_settings(args, {}, None, "port") or "<default>"
+    user = _resolve_db_settings(args, {}, None, "user")
+    target = f"database {name!r} at {host}:{port}"
+    if user:
+        target += f" as user {user!r}"
+    return target
+
+
+def _safe_db_exception_detail(exc: BaseException) -> str:
+    """Return exception detail with connection-string secrets scrubbed."""
+    detail = str(exc).strip() or type(exc).__name__
+    detail = re.sub(
+        r"(?i)(\b(?:password|passfile)\s*=\s*)(?:'[^']*'|\"[^\"]*\"|[^\s]+)",
+        r"\1***",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)(postgres(?:ql)?://[^:/@\s]+:)[^@\s]+@",
+        r"\1***@",
+        detail,
+    )
+    return detail
+
+
+def _database_connection_error(
+    args: Any, exc: BaseException, database_name: str | None = None
+) -> DatabaseConnectionError:
+    """Create a safe, actionable error for pool/connection failures."""
+    detail = _safe_db_exception_detail(exc)
+    if type(exc).__name__ == "PoolTimeout":
+        detail = (
+            "connection pool timed out waiting for PostgreSQL; check that the "
+            f"database exists, the server is reachable, and credentials are valid ({detail})"
+        )
+    return DatabaseConnectionError(
+        f"Could not obtain a PostgreSQL connection to "
+        f"{_database_target(args, database_name)}: {detail}"
+    )
+
 _current_db_role: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "current_db_role", default=None
 )
@@ -508,10 +591,14 @@ def getpool(
     if databasename is None:
         databasename = _resolve_db_settings(args, kwargs, config, "dbname")
 
-    if databasename is not None:
-        dsn = make_dsn(args, config=config, dbname=databasename, **kwargs)
-    else:
-        dsn = make_dsn(args, config=config, **kwargs)
+    databasename = require_database_name(
+        args,
+        database=databasename,
+        config=config,
+        **kwargs,
+    )
+
+    dsn = make_dsn(args, config=config, dbname=databasename, **kwargs)
 
     if not dsn or dsn == "port=5432":
         raise ValueError(
@@ -521,9 +608,12 @@ def getpool(
 
     with _pool_cache_lock:
         if dsn not in _pool_cache or _pool_cache[dsn].closed:
-            _pool_cache[dsn] = ConnectionPool(
-                dsn, min_size=10, max_size=100, timeout=5, open=True
-            )
+            try:
+                _pool_cache[dsn] = ConnectionPool(
+                    dsn, min_size=10, max_size=100, timeout=5, open=True
+                )
+            except Exception as exc:
+                raise _database_connection_error(args, exc, databasename) from exc
 
         return _pool_cache[dsn]
 
@@ -661,9 +751,12 @@ def connect(
     if pool is None:
         try:
             pool = getpool(args)
+        except (DatabaseConfigurationError, DatabaseConnectionError):
+            raise
         except Exception as e:
-            io.echo(f"bbsengine6.database.connect.200: no pool: {e}", level="error")
-            raise ValueError("bbsengine6.database.connect: pool is None and no pool can be made from args") from e
+            error = _database_connection_error(args, e)
+            io.echo(str(error), level="error")
+            raise error from e
 
     conn: Any = None
     try:
@@ -671,6 +764,10 @@ def connect(
         conn.autocommit = False
         if _debug:
             io.echo(f"database.connect: checked out conn id={id(conn)} from pool id={id(pool)}", level="debug")
+    except (psycopg.OperationalError, psycopg.InterfaceError) as e:
+        error = _database_connection_error(args, e)
+        io.echo(str(error), level="error")
+        raise error from e
     except Exception as e:
         io.echo_traceback(f"bbsengine6.database.connect.100: {e}")
         raise

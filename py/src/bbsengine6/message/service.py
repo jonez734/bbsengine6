@@ -386,18 +386,21 @@ def get_pending_page(
     limit: int = 50,
     before: Optional[tuple] = None,
     database: Optional[str] = None,
+    connection_args: Any = None,
 ) -> List[Dict[str, Any]]:
     """One page of pending messages for list_pending.
 
     ``limit`` is clamped to ``1..PENDING_PAGE_MAX``. ``before`` is the
     ``(datestamp, id)`` cursor from the last row of the previous page. Rows older
-    than the configured pending age limit are excluded.
+    than the configured pending age limit are excluded. ``connection_args`` lets
+    a hosting service (such as Bed) supply its resolved database target and
+    credentials instead of using the standalone message-module defaults.
     """
     if not _message_enabled:
         return []
     limit = max(1, min(int(limit), PENDING_PAGE_MAX))
-    database = _resolve_db(database)
-    args = _make_args(database)
+    database = _resolve_db(database, connection_args)
+    args = _make_args(database, source_args=connection_args)
     return dal_messages.list_pending_page(
         args,
         moniker,

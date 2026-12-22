@@ -285,50 +285,37 @@ the current wall-clock time:
 | `time`      | `datetime.now().strftime("%H:%M:%S")` |
 
 **Templates are rendered on the sending client, not by the daemon.**
-The bed CLI renders `--template` with `--var k=v` before it sends
-(`bed/src/bed/tools/message.py`, `_resolve_send_content`). The
-shell's `message` command takes literal `--body` text. Either way
-the daemon receives only rendered `content`, and the verb has no
-`template` or `template_vars` fields. A message sent through bed or
-the shell is stored with its rendered text, and its `template` and
-`template_vars` columns are NULL. Only the operator CLI's `send`
-and the library's `store_message` / `send` store a template name
-and variables.
+The Bed `message` CLI and the shared `message inbox` render template text
+before sending. The shell's bare `message` command takes literal
+`--body` text. Bed receives only rendered `content`; Bed-backed sends
+have NULL `template` and `template_vars` columns. Direct calls to the
+library's `store_message` / `send` may store a template name and variables.
 
-## CLI
+## `message inbox`
 
-`python -m bbsengine6.message` (or `python -m bbsengine6.message.cli`)
-runs the operator CLI. The default program name is `bbsengine6-msg`.
+Bed's existing `message` executable gains an `inbox` subcommand that opens the
+shared `bbsengine6.message.inbox` module. Lettered Olive exposes the same module
+as `message inbox`, and F2 opens it throughout modern LO input contexts. There
+is no new `msg` command: that name is reserved for the locale-message tool. The
+Bed `message` one-shot operations remain available alongside `message inbox`.
 
-| Subcommand         | Args                                                       | Mutating? |
-|--------------------|------------------------------------------------------------|-----------|
-| `list-types`       | —                                                          | no        |
-| `pending`          | `moniker [--limit N]` (default 50)                         | no        |
-| `unread`           | `moniker`                                                  | no        |
-| `mark-read`        | `moniker --message-id N [--yes]`                           | yes       |
-| `mark-delivered`   | `moniker --message-id N [--yes]`                           | yes       |
-| `expunge`          | `--message-id N --sender MONIKER [--yes]`                  | yes       |
-| `register-type`    | `type_name [--description TEXT] [--rate-limit N] [--requires-approval] [--yes]` | yes |
-| `resolve`          | `--to TOKEN [--to TOKEN ...]`                              | no        |
-| `send`             | `--to TOKEN [--to TOKEN ...] --type TYPE --body BODY [--sender MONIKER] [--urgency U] [--vars k=v] [--dry-run] [--yes]` | yes |
+| Command | Behavior |
+|---|---|
+| `message inbox` | Open the interactive staged inbox. |
 
-`--type` is required for `send`; there is no default channel.
-`--urgency` takes `ROUTINE`, `IMPORTANT`, `URGENT`, or `CRITICAL`
-(default `ROUTINE`). `--rate-limit` defaults to `0`, which means
-unlimited.
+Mutations are held in memory. On normal exit from a dirty inbox, `message inbox`
+offers Save, Discard, or Cancel. Save sends one authenticated, idempotent Bed
+batch; all database changes commit in one transaction or none do. Discard
+performs no writes, and Cancel resumes the inbox. There is no per-operation
+`--yes` confirmation: Save is the commit decision, while sysop status is
+independently enforced by Bed. If the network fails during Save and the commit
+outcome is unknown, the same batch id/payload is retained for retry in the
+running process. A process crash can still lose that in-memory retry envelope.
 
-`--yes` is required before a mutating subcommand writes. Without
-it the command refuses and prints `… pass --yes`. `send --dry-run`
-renders and resolves recipients without calling `send`, and does
-not need `--yes`.
-
-`send --to @everyone` is a privilege gate, not a confirmation:
-the CLI calls `issysop` (`bbsengine6.backend.lib`) against the
-connected DB role and refuses unless `current_user` is in the
-`sysop` pg role. `--to` accepts comma-separated tokens
-(`alice,bob`) and may be repeated.
-
-`--database` overrides `$BBSENGINE6_DBNAME` (default `zoid6`).
+`--token-file`, `--account`, `--bed-host`, `--bed-port`, and `--bed-path`
+select the authenticated Bed session. All Bed-backed `message` operations reuse
+a valid token or prompt through Bed's shared login form if the token is missing
+or invalid. `--direct` remains a local path and does not prompt.
 
 ### Client commands
 
@@ -340,6 +327,7 @@ taken from the command line.
 
 ```
 message send --account alice --to bob --content "hello from alice"
+message inbox
 ```
 
 - The subcommand comes first. Common flags (`--account`,
@@ -351,16 +339,22 @@ message send --account alice --to bob --content "hello from alice"
 - The body is `--content TEXT`, or `--template` with `--var k=v`.
   A `--template` is rendered by this CLI before the send, so the
   daemon stores the rendered text only.
+- `message inbox` opens the shared staged inbox. Bed-backed CLI operations
+  reconnect a valid token or prompt for login when the token is missing or
+  rejected; `--direct` operations remain local and do not prompt.
 
 **Shell** (`message`, inside a `shell` session):
 
 ```
 message --to bob --body "hello from alice"
+message inbox
 ```
 
 - The shell sends on the `member:direct` channel with urgency
   `ROUTINE`. `--to` accepts comma-separated monikers, and may be
   repeated. `--urgency` may be given.
+- `message inbox` opens the shared staged inbox; bare `message` send flags keep
+  their existing behavior.
 
 Note that the two clients default to different channels
 (`cli.message` in the bed CLI, `member:direct` in the shell).
@@ -386,6 +380,8 @@ session/message pair. Recognized op values:
 | `unsubscribe`   | `moniker`               | (same as `subscribe`)                               |
 | `list_pending`  | `moniker`               | (same as `subscribe`)                               |
 | `send`          | `sender`                | the `sender` is non-empty and session.is_sysop is True, or session.moniker equals the sender |
+| `reply`         | `sender`                | (same as `send`; the Bed handler binds the sender to the authenticated member) |
+| `commit`        | `moniker`, `operations` | top-level moniker matches the session (or session is sysop), and every operation is valid for self or sysop |
 
 `send` is self-only: a member may send only as themselves, and a
 sysop may send as anyone. The sender is the `sender` field of the
@@ -393,7 +389,10 @@ message; bed takes the actual sender from the session token, so the
 wire field is only checked against the session here.
 
 A `session` of `None` (an unbound websocket) is always denied, and
-so is any op not listed above.
+so is any op not listed above. For `commit`, the Bed SQL function
+repeats all actor and sysop checks using the token row, then performs
+the batch atomically. The operation array is bounded to 100 items; a
+failed operation rolls back the complete batch.
 
 At module-load time (`bbsengine6.module.check` calls with
 `op="run"` and no `session` kwarg), `access` returns `True` for

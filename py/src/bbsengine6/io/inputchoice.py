@@ -1,6 +1,6 @@
 from .echo import echo, rendered_length
 from .inputorigin import input_origin
-from .getch import getch_str as getch
+from .getch import dispatch_global_message_key, getch_str as getch
 
 
 def _choice_origin(prompt: str, width: int):
@@ -61,7 +61,7 @@ def inputchoice(
     done = False
     ch: str | None = None
     while not done:
-        ch = getch(**kwargs)
+        ch = getch(dispatch_message_key=False, **kwargs)
         if ch is not None:
             ch = ch.upper()
 
@@ -81,6 +81,9 @@ def inputchoice(
                 echo(help)
             _redraw_prompt(prompt, origin)
         elif ch == "KEY_F2":
+            if dispatch_global_message_key():
+                _redraw_prompt(prompt, origin)
+                continue
             if callable(f2_handler):
                 f2_handler(**kwargs)
             elif type(f2_handler) is str:
