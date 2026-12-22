@@ -1265,10 +1265,19 @@ def inputstring(
         **kwargs: Additional options
             verify: Callable[(str) -> bool] for input validation
             completer: Completer instance for tab completion
-            max_len: Maximum buffer length (default 255)
-            max_width: Display width (default 80)
+            max_len: Maximum number of characters accepted in the input buffer
+                (default 255). This is independent of the visible redraw width.
+            max_width: Width in terminal columns of the redraw window (default:
+                terminal.columns()). The prompt's visible width is subtracted
+                when it shares the input row. This is not an input-length limit;
+                values wider than the terminal can wrap redraws onto later rows.
+                Use max_len, not max_width, to accept longer command text.
             mask: Character mask for password input
             args: Application namespace (passed to verify)
+
+        For example, ``inputstring("Command: ", max_len=240)`` accepts a long
+        command while keeping redraws sized to the terminal. ``max_width=40``
+        instead limits the redraw window to 40 columns; it does not cap input.
 
     Returns:
         Entered text (empty string if cancelled)

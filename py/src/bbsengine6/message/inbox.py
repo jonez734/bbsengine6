@@ -4,18 +4,27 @@ The inbox owns presentation and the local working copy. It never writes to the
 database while the user is browsing or editing. The injected ``message_client``
 provides ``list_pending(moniker)`` and ``commit(batch_id, operations)``; the
 server owns authentication, authorization, idempotency, and atomic persistence.
+The inbox client returns aware ``datetime`` objects for message timestamps,
+localized to the process timezone for display.
 """
 
-import copy
 import argparse
+import copy
 import json
 import math
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
+from locale import LC_ALL, setlocale
+from time import tzset
 from typing import Any, Dict, Iterable, List, Optional
 
 from bbsengine6 import bottombar, io
 from bbsengine6.menu_next import MenuOption, read_menu
+from bbsengine6.util import datestamp
+
+_INBOX_DATETIME_FORMAT = "%Y-%m-%d %I:%M%P %Z (%a)"
+_INBOX_OFFSET_FORMAT = "%Y-%m-%d %I:%M%P %:z (%a)"
 
 
 _ALLOWED_MUTATIONS = {
@@ -98,7 +107,9 @@ def _help_text(is_sysop: bool) -> str:
 
 def _read_inbox_line(prompt: str, **kwargs: Any) -> str:
     """Use the shared inputstring editor and preserve its cancellation result."""
-    value = io.inputstring(prompt, max_width=240, **kwargs)
+    # 240 is a command-buffer limit, not a display width. Leave max_width unset
+    # so inputstring sizes its redraw to the actual terminal columns.
+    value = io.inputstring(prompt, max_len=240, **kwargs)
     if value is None:
         raise _InboxInputCancelled
     return value
@@ -337,8 +348,11 @@ def _display(workspace: InboxWorkspace) -> None:
         sender = item.get("sender_moniker") or "<system>"
         urgency = item.get("urgency") or "ROUTINE"
         status = workspace.staged_status(message_id) or item.get("status") or "pending"
-        stamp = item.get("datestamp") or ""
-        io.echo(f"#{message_id} [{urgency}] {status} from {sender} {stamp}".rstrip())
+        stamp = _format_message_datestamp(item.get("datestamp"))
+        io.echo(
+            f"{{labelcolor}}#{{valuecolor}}{message_id} [{urgency}] {status} "
+            f"{{labelcolor}}from {{valuecolor}}{sender} {stamp}".rstrip()
+        )
         content = str(item.get("content") or "").replace("\r", " ").replace("\n", " ")
         io.echo("  " + content)
     if workspace.dirty:
@@ -362,6 +376,20 @@ def _display(workspace: InboxWorkspace) -> None:
                 detail = "message #%s" % operation.get("message_id", "")
             io.echo(f"  [{index}] {kind}: {detail}")
     io.echo("Type a command string; enter help or ? for commands, or press F1 for help.")
+
+
+def _format_message_datestamp(stamp: Any) -> str:
+    """Use a timezone abbreviation when available, otherwise its numeric offset."""
+    if stamp is None:
+        return ""
+    if not isinstance(stamp, datetime):
+        raise TypeError("inbox message datestamp must be a datetime")
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise ValueError("inbox message datestamp must include a timezone")
+    format_string = (
+        _INBOX_DATETIME_FORMAT if stamp.strftime("%Z") else _INBOX_OFFSET_FORMAT
+    )
+    return datestamp(stamp, format_string)
 
 
 def _parse_id(value: str) -> Optional[int]:
@@ -505,13 +533,13 @@ def _stage_command(workspace: InboxWorkspace, words: List[str], is_sysop: bool) 
 def _save_prompt(*, uncertain: bool = False) -> str:
     if uncertain:
         choice = io.inputchoice(
-            "Save outcome is unknown. [R]etry the same batch or [C]ancel: ",
+            "{{promptcolor}}Save outcome is unknown. {{optioncolor}}[R]{{promptcolor}}etry the same batch or {{optioncolor}}[C]{{promptcolor}}ancel:{{inputcolor}} ",
             "RC",
             default="C",
         )
         return (choice or "C").upper()
     choice = io.inputchoice(
-        "Save staged message changes? [S]ave, [D]iscard, [C]ancel: ",
+        "{{promptcolor}}Save staged message changes? {{optioncolor}}[S]{{promptcolor}}ave, {{optioncolor}}[D]{{promptcolor}}iscard, {{optioncolor}}[C]{{promptcolor}}ancel:{{inputcolor}} ",
         "SDC",
         default="C",
     )
@@ -552,7 +580,7 @@ def _run_inbox_loop(
         _display(workspace)
         try:
             choice = read_menu(
-                "inbox> ",
+                "{{promptcolor}}inbox> {{inputcolor}}",
                 _menu_options(),
                 mode="line",
                 state=argparse.Namespace(is_sysop=is_sysop),
@@ -730,6 +758,9 @@ def buildargs(args: argparse.Namespace, **kwargs: dict) -> Optional[argparse.Arg
 
 
 def main(args: argparse.Namespace, **kwargs: dict) -> Optional[bool]:
+    setlocale(LC_ALL, "")
+    tzset()
+
     client = kwargs.get("message_client")
     if client is None:
         from .transport import make_sync_client
@@ -743,6 +774,8 @@ def main(args: argparse.Namespace, **kwargs: dict) -> Optional[bool]:
         from bbsengine6.member import getcurrentmoniker
 
         moniker = getcurrentmoniker()
+
+
     is_sysop = bool(kwargs.get("is_sysop", False))
     if not is_sysop:
         bedsession = kwargs.get("bedsession")

@@ -175,6 +175,17 @@ def inputstring(
   - Signature: `(buffer, curpos, scroll_offset, max_width) -> (buffer, curpos, scroll_offset)`
   - **Status:** IMPLEMENTED & READY
 
+### Buffer length versus redraw width
+
+- **`max_len`** limits how many characters the input buffer accepts (default: 255).
+  Use it to allow or cap longer command text; it is independent of terminal size.
+- **`max_width`** controls the horizontal redraw window in terminal columns
+  (default: `terminal.columns()`). The visible window is reduced by the prompt's
+  width when the prompt shares the input row. It does not set the input-length limit.
+- For a 240-character command on an 80-column terminal, use
+  `inputstring("Command: ", max_len=240)` and leave `max_width` unset. Setting
+  `max_width=240` asks the renderer to redraw 240 columns and can wrap output.
+
 ## New Constants
 
 **File:** `bbsengine6/io/const.py`

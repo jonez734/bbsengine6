@@ -91,12 +91,20 @@ Reads one line with line editing. Returns the entered text. `prompt` and
 - `f1_help`: Help text (str) or callable returning it, shown on F1 (default: None)
 - `help`: Alias for `f1_help`
 - `function_key_handlers`: Dict mapping `KEY_F2`..`KEY_F12` to handlers
-- `max_len`: Maximum input length (default: 255, via `**kwargs`); must be a non-negative integer.
-  An overlong `oldvalue` is truncated, and a completion that would exceed the limit is ignored with a beep.
-- `max_width`: Width of the visible text window (default: `terminal.columns()`, via `**kwargs`).
-  The window is what is left of the row after the prompt and the INS/OVR indicator,
-  so text never runs past the right edge. A pinned width (for example
-  `BBSENGINE_MAX_WIDTH`) is honoured through `terminal.columns()`.
+- `max_len`: Maximum number of characters accepted in the input buffer (default: 255, via `**kwargs`);
+  must be a non-negative integer. An overlong `oldvalue` is truncated, typed characters beyond the
+  limit are rejected, and pasted text is truncated with a beep. This is independent of the display
+  width. Use this parameter when a command buffer must accept more text than the default.
+- `max_width`: Width in terminal columns of the redraw window (default: `terminal.columns()`, via
+  `**kwargs`). The visible input window is reduced by the prompt's visible width when the prompt
+  shares the row. It controls how much of the buffer is displayed/redrawn; it does not limit how
+  many characters the buffer accepts. Leave it unset for normal terminal-width redraws. Setting it
+  wider than the terminal can wrap redraw output onto later rows. A configured terminal width (for
+  example `BBSENGINE_MAX_WIDTH`) is honoured through `terminal.columns()`.
+
+For example, `inputstring("Command: ", max_len=240)` accepts a command up to 240 characters while
+keeping its redraw window sized to the terminal. Do not pass `max_width=240` to increase the
+accepted command length; `max_width` is the display/redraw width.
 - `mask`: one rule for every redraw (`_field_text`): `None` (the default) shows the text as typed; `""` shows
   nothing: the field is not cleared or written, and the cursor stays at the field's start (it does not follow the typed keys); a character (e.g. `mask="*"`)
   shows that character once per typed character.

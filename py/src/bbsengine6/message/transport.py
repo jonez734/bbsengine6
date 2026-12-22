@@ -8,7 +8,45 @@ Lettered Olive host loop when one is supplied.
 from __future__ import annotations
 
 import inspect
+import time
+from datetime import datetime
 from typing import Any, Dict, List, Optional
+
+_TIMESTAMP_FIELDS = ("datestamp", "datedelivered", "dateread")
+
+
+def _local_timestamp(value: Any) -> datetime | None:
+    """Decode a Bed timestamptz wire value and convert it to local time."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        # datetime.isoformat() emits an explicit numeric offset. Also accept Z
+        # from compatible Bed implementations on Python versions before 3.11.
+        iso_value = value[:-1] + "+00:00" if value.endswith("Z") else value
+        try:
+            value = datetime.fromisoformat(iso_value)
+        except ValueError as exc:
+            raise ValueError("timestamp is not valid ISO-8601") from exc
+    if not isinstance(value, datetime):
+        raise TypeError("timestamp is not a datetime or ISO-8601 string")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp is missing its timezone")
+    return value.astimezone()
+
+
+def _normalize_message_timestamps(
+    messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return message rows with timestamp fields as local aware datetimes."""
+    time.tzset()
+    normalized = []
+    for message in messages:
+        row = dict(message)
+        for field in _TIMESTAMP_FIELDS:
+            if field in row:
+                row[field] = _local_timestamp(row[field])
+        normalized.append(row)
+    return normalized
 
 
 class SyncMessageClient:
@@ -45,7 +83,7 @@ class SyncMessageClient:
         return run_with_connection(self.connection, factory)
 
     def list_pending(self, moniker: str) -> Dict[str, Any]:
-        """Read all pending pages, with a defensive upper bound."""
+        """Read pending pages; return timestamp fields as local datetimes."""
         messages: List[Dict[str, Any]] = []
         before: Optional[list] = None
         list_pending = self.client.list_pending
@@ -80,6 +118,15 @@ class SyncMessageClient:
             if not paginated or not cursor or len(page) == 0:
                 break
             before = list(cursor)
+        try:
+            messages = _normalize_message_timestamps(messages)
+        except (TypeError, ValueError):
+            return {
+                "ok": False,
+                "code": "invalid_response",
+                "message": "Bed returned an invalid message timestamp",
+                "messages": [],
+            }
         return {"ok": True, "messages": messages}
 
     def commit(self, *, moniker: str, batch_id: str, operations: list) -> Dict[str, Any]:

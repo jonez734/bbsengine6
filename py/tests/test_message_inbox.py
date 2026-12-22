@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from argparse import Namespace
+from datetime import datetime, timedelta, tzinfo
+from zoneinfo import ZoneInfo
+
 import pytest
 
-from argparse import Namespace
-from bbsengine6.module import check as check_module
 from bbsengine6.message import inbox
 from bbsengine6.message.inbox import InboxWorkspace, run_inbox
+from bbsengine6.module import check as check_module
 
 
 class FakeClient:
@@ -409,3 +412,60 @@ def test_sysop_only_ui_mutations_are_staged_with_targets():
             "sender": "ops",
         },
     ]
+
+
+@pytest.mark.unit
+def test_display_uses_timezone_abbreviation_from_datetime(monkeypatch):
+    output = []
+    workspace = InboxWorkspace(
+        "alice",
+        messages=[
+            {
+                "id": 7,
+                "sender_moniker": "bob",
+                "content": "hello",
+                "status": "pending",
+                "datestamp": datetime(
+                    2026, 12, 9, 9, 33, 23,
+                    tzinfo=ZoneInfo("America/New_York"),
+                ),
+            }
+        ],
+    )
+    monkeypatch.setattr(inbox.io, "echo", lambda value, *a, **k: output.append(str(value)))
+
+    inbox._display(workspace)
+
+    assert any("09:33am EST" in line for line in output)
+    assert not any("-05:00" in line for line in output)
+
+
+@pytest.mark.unit
+def test_display_uses_numeric_offset_when_datetime_has_no_zone_name(monkeypatch):
+    class UnnamedOffset(tzinfo):
+        def utcoffset(self, _dt):
+            return timedelta(hours=-5)
+
+        def dst(self, _dt):
+            return timedelta(0)
+
+        def tzname(self, _dt):
+            return None
+
+    output = []
+    workspace = InboxWorkspace(
+        "alice",
+        messages=[
+            {
+                "id": 8,
+                "sender_moniker": "carol",
+                "content": "hello",
+                "datestamp": datetime(2026, 12, 9, 9, 33, 23, tzinfo=UnnamedOffset()),
+            }
+        ],
+    )
+    monkeypatch.setattr(inbox.io, "echo", lambda value, *a, **k: output.append(str(value)))
+
+    inbox._display(workspace)
+
+    assert any("09:33am -05:00" in line for line in output)
