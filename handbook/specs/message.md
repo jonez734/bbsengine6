@@ -303,6 +303,12 @@ Bed `message` one-shot operations remain available alongside `message inbox`.
 |---|---|
 | `message inbox` | Open the interactive staged inbox. |
 
+The inbox prompt uses `bbsengine6.menu_next.read_menu` in line mode, matching
+Lettered Olive's typed-command menu. Commands are full strings such as
+`read 12`, `reply 12 text`, and `send bob text`; F1/`KEY_HELP` and the typed
+`help` or `?` option show the same command help. The Save/Discard/Cancel
+confirmation remains the short S/D/C prompt, with Cancel as its default.
+
 Mutations are held in memory. On normal exit from a dirty inbox, `message inbox`
 offers Save, Discard, or Cancel. Save sends one authenticated, idempotent Bed
 batch; all database changes commit in one transaction or none do. Discard

@@ -252,6 +252,97 @@ def test_normal_exit_saves_staged_change_once(monkeypatch):
 
 
 @pytest.mark.unit
+def test_menu_next_uses_full_string_commands_in_line_mode(monkeypatch):
+    client = FakeClient(
+        {"ok": True},
+        messages=[{"id": 7, "sender_moniker": "bob", "content": "hello", "status": "pending"}],
+    )
+    inputs = iter(["r 7", "quit"])
+    prompts = []
+    decisions = []
+    real_read_menu = inbox.read_menu
+
+    def capture_read_menu(prompt, spec, **kwargs):
+        prompts.append((prompt, tuple(option.letter for option in spec), kwargs))
+        return real_read_menu(prompt, spec, **kwargs)
+
+    def inputstring(prompt, *args, **kwargs):
+        return next(inputs)
+
+    def inputchoice(prompt, choices, **kwargs):
+        decisions.append((choices, kwargs.get("default")))
+        return "S"
+
+    monkeypatch.setattr(inbox, "read_menu", capture_read_menu)
+    monkeypatch.setattr(inbox.io, "inputstring", inputstring)
+    monkeypatch.setattr(inbox.io, "inputchoice", inputchoice)
+    monkeypatch.setattr(inbox.io, "echo", lambda *a, **k: None)
+
+    assert run_inbox(client, "alice") is True
+
+    assert prompts[0][0] == "inbox> "
+    assert prompts[0][1] == (
+        "read", "reply", "send", "send-as", "delivered", "expunge", "type",
+        "unstage", "refresh", "save", "discard", "quit", "help",
+    )
+    assert prompts[0][2]["mode"] == "line"
+    assert "?" in next(option.aliases for option in inbox._menu_options() if option.letter == "help")
+    assert client.calls[0][2] == [
+        {"op": "mark_read", "message_id": 7, "moniker": "alice"}
+    ]
+    assert decisions == [("SDC", "C")]
+
+
+@pytest.mark.unit
+def test_sysop_menu_options_are_hidden_for_non_sysops():
+    from bbsengine6.menu_next import visible_options
+
+    spec = inbox._menu_options()
+    regular = visible_options(spec, Namespace(is_sysop=False))
+    sysop = visible_options(spec, Namespace(is_sysop=True))
+
+    regular_names = {option.letter for option in regular}
+    sysop_names = {option.letter for option in sysop}
+    assert not {"send-as", "expunge", "type"} & regular_names
+    assert {"send-as", "expunge", "type"} <= sysop_names
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("help_command", ["help", "?", "KEY_HELP", "KEY_F1"])
+def test_help_strings_show_the_same_help_without_staging(help_command, monkeypatch):
+    client = FakeClient(messages=[{"id": 7, "status": "pending"}])
+    inputs = iter([help_command, "quit"])
+    output = []
+    monkeypatch.setattr(inbox.io, "inputstring", lambda *a, **k: next(inputs))
+    monkeypatch.setattr(inbox.io, "echo", lambda value, *a, **k: output.append(str(value)))
+
+    assert run_inbox(client, "alice") is True
+
+    assert any("Inbox commands:" in line for line in output)
+    assert client.calls == []
+
+
+@pytest.mark.unit
+def test_f1_help_callback_is_passed_to_the_line_reader(monkeypatch):
+    client = FakeClient(messages=[{"id": 7, "status": "pending"}])
+    output = []
+
+    def inputstring(_prompt, *args, **kwargs):
+        # inputstring calls this synchronously for F1; getch publishes that key
+        # under the event name KEY_HELP while retaining KEY_F1 for the reader.
+        callback = kwargs.get("help")
+        assert callable(callback)
+        assert "Inbox commands:" in callback()
+        return "quit"
+
+    monkeypatch.setattr(inbox.io, "inputstring", inputstring)
+    monkeypatch.setattr(inbox.io, "echo", lambda value, *a, **k: output.append(str(value)))
+
+    assert run_inbox(client, "alice") is True
+    assert client.calls == []
+
+
+@pytest.mark.unit
 def test_discard_exit_never_calls_commit(monkeypatch):
     client = FakeClient(messages=[{"id": 7, "status": "pending"}])
     inputs = iter(["read 7", "quit"])

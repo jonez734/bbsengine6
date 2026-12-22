@@ -10,12 +10,12 @@ import copy
 import argparse
 import json
 import math
-import shlex
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
 from bbsengine6 import io
+from bbsengine6.menu_next import MenuOption, read_menu
 
 
 _ALLOWED_MUTATIONS = {
@@ -26,6 +26,98 @@ _ALLOWED_MUTATIONS = {
     "expunge",
     "register_type",
 }
+
+
+class _Passthrough:
+    """Keep the typed words intact for the inbox's existing command handlers."""
+
+    def parse_args(self, words: List[str]) -> argparse.Namespace:
+        return argparse.Namespace(words=list(words))
+
+
+_PASSTHROUGH = _Passthrough()
+
+
+def _menu_options() -> tuple[MenuOption, ...]:
+    """Full string commands, following Lettered Olive's menu_next line mode."""
+    return (
+        MenuOption("read", "read a message", aliases=("r",), parser=_PASSTHROUGH),
+        MenuOption("reply", "reply to a message", aliases=("re",), parser=_PASSTHROUGH),
+        MenuOption("send", "send a message", parser=_PASSTHROUGH),
+        MenuOption(
+            "send-as", "send as another member", parser=_PASSTHROUGH, sysop_only=True
+        ),
+        MenuOption(
+            "delivered", "mark a message delivered", aliases=("d",), parser=_PASSTHROUGH
+        ),
+        MenuOption("expunge", "expunge a message", parser=_PASSTHROUGH, sysop_only=True),
+        MenuOption(
+            "type",
+            "register a message type",
+            aliases=("register-type",),
+            parser=_PASSTHROUGH,
+            sysop_only=True,
+        ),
+        MenuOption("unstage", "remove a staged change", parser=_PASSTHROUGH),
+        MenuOption("refresh", "reload pending messages", aliases=("list",)),
+        MenuOption("save", "save staged changes"),
+        MenuOption("discard", "discard staged changes", aliases=("x",)),
+        MenuOption("quit", "leave the inbox", aliases=("q", "exit")),
+        # KEY_HELP is an event name, not normally returned as typed input. Keeping
+        # it as an alias also handles hosts/readers that pass the symbolic name;
+        # the actual F1 path uses read_menu(help=...) synchronously.
+        MenuOption("help", "show inbox commands", aliases=("?", "KEY_HELP", "KEY_F1")),
+    )
+
+
+def _help_text(is_sysop: bool) -> str:
+    lines = [
+        "Inbox commands:",
+        "read ID [MONIKER] — show a message and stage it as read.",
+        "reply ID TEXT — stage a reply and mark the message read.",
+        "send RECIPIENT[,RECIPIENT] TEXT — stage a direct message.",
+        "delivered ID [MONIKER] — stage a delivered status.",
+        "refresh (or list) — reload pending messages.",
+        "save — commit all staged changes atomically.",
+        "discard (or x) — discard staged changes.",
+        "unstage N — remove one staged change.",
+        "help (or ?) — show these commands; F1 also shows this help.",
+        "quit (or q) — leave the inbox.",
+    ]
+    if is_sysop:
+        lines.extend(
+            [
+                "send-as SENDER RECIPIENT[,RECIPIENT] TEXT — stage a sysop send.",
+                "read/delivered ID MONIKER — act for another member.",
+                "expunge ID — stage a sysop expunge.",
+                "type NAME LIMIT DESCRIPTION — register a message type.",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def _read_inbox_line(prompt: str, **kwargs: Any) -> str:
+    """Use the shared inputstring editor and preserve its cancellation result."""
+    value = io.inputstring(prompt, max_width=240, **kwargs)
+    if value is None:
+        raise _InboxInputCancelled
+    return value
+
+
+class _InboxInputCancelled(Exception):
+    """The line reader was cancelled without raising EOFError."""
+
+
+def _choice_words(choice: Any) -> List[str]:
+    """Return the canonical command string and its parsed passthrough arguments."""
+    key = getattr(choice, "key", None)
+    if not isinstance(key, str) or not key:
+        raise ValueError("menu_next returned an invalid inbox command")
+    args = getattr(choice, "args", None)
+    words = getattr(args, "words", []) if args is not None else []
+    if not isinstance(words, list) or not all(isinstance(word, str) for word in words):
+        raise ValueError("menu_next returned invalid inbox command arguments")
+    return [key, *words]
 
 
 def _validate_json_value(value: Any, path: str = "operation") -> None:
@@ -269,9 +361,7 @@ def _display(workspace: InboxWorkspace) -> None:
             else:
                 detail = "message #%s" % operation.get("message_id", "")
             io.echo(f"  [{index}] {kind}: {detail}")
-    io.echo("Commands: read ID [MONIKER], reply ID TEXT, send RECIPIENT[,RECIPIENT] TEXT,")
-    io.echo("          delivered ID [MONIKER], send-as SENDER RECIPIENT[,RECIPIENT] TEXT,")
-    io.echo("          expunge ID, type NAME LIMIT DESCRIPTION, unstage N, refresh, help, quit")
+    io.echo("Type a command string; enter help or ? for commands, or press F1 for help.")
 
 
 def _parse_id(value: str) -> Optional[int]:
@@ -286,13 +376,9 @@ def _stage_command(workspace: InboxWorkspace, words: List[str], is_sysop: bool) 
     if not words:
         return ""
     command = words[0].lower()
-    if command in {"help", "?"}:
-        io.echo("read ID opens a message and stages it as read.")
-        io.echo("reply ID TEXT, send RECIPIENT[,RECIPIENT] TEXT, and delivered ID are staged.")
-        if is_sysop:
-            io.echo("Sysop-only staged actions: read ID MONIKER, delivered ID MONIKER,")
-            io.echo("send-as SENDER RECIPIENTS TEXT, expunge ID, and type NAME LIMIT DESCRIPTION.")
-        io.echo("Use unstage N to remove a staged action after a rejected Save.")
+    if command in {"help", "?", "key_help", "key_f1"}:
+        for line in _help_text(is_sysop).splitlines():
+            io.echo(line)
         return "continue"
     if command in {"read", "r"} and len(words) in (2, 3):
         message_id = _parse_id(words[1])
@@ -465,7 +551,15 @@ def run_inbox(
     while True:
         _display(workspace)
         try:
-            line = io.inputstring("inbox> ", max_width=240)
+            choice = read_menu(
+                "inbox> ",
+                _menu_options(),
+                mode="line",
+                state=argparse.Namespace(is_sysop=is_sysop),
+                help=lambda: _help_text(is_sysop),
+                reader=_read_inbox_line,
+            )
+            words = _choice_words(choice)
         except KeyboardInterrupt:
             if workspace.commit_uncertain:
                 _remember_uncertain(workspace)
@@ -478,6 +572,16 @@ def run_inbox(
             if workspace.dirty:
                 io.echo("Unsaved message changes discarded.", level="warn")
             return False
+        except _InboxInputCancelled:
+            if workspace.dirty:
+                _remember_uncertain(workspace)
+                notice = (
+                    "Save outcome is unknown; check the inbox after reconnecting."
+                    if workspace.commit_uncertain
+                    else "Unsaved message changes discarded."
+                )
+                io.echo(notice, level="warn")
+            return False
         except EOFError:
             if workspace.dirty:
                 _remember_uncertain(workspace)
@@ -488,18 +592,6 @@ def run_inbox(
                 )
                 io.echo(notice, level="warn")
             return False
-        if line is None:
-            if workspace.dirty:
-                _remember_uncertain(workspace)
-                notice = (
-                    "Save outcome is unknown; check the inbox after reconnecting."
-                    if workspace.commit_uncertain
-                    else "Unsaved message changes discarded."
-                )
-                io.echo(notice, level="warn")
-            return False
-        try:
-            words = shlex.split(line)
         except ValueError as exc:
             io.echo(f"invalid command: {exc}", level="error")
             continue
