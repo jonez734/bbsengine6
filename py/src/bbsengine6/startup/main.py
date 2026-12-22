@@ -157,6 +157,85 @@ def _select_stage_one_pool(
     return target_pool_factory()
 
 
+# Bed-owned project modules that may expose a database/startup hook. Keep this
+# explicit: Bed's ``message_service`` and ``channel`` config sections are
+# runtime services and are already loaded by bed.main, not BBS project startups.
+_OPTIONAL_PROJECT_STARTUPS = {
+    "postoffice": "postoffice",
+}
+
+
+def _run_enabled_project_startups(args, bed_config, pool) -> bool:
+    """Run only project startup hooks explicitly enabled by Bed config.
+
+    Missing config sections and ``enabled: false`` mean opt-out. An enabled
+    optional module may fail without aborting Bed install; ``required: true``
+    turns a disabled section or startup failure into a hard failure.
+    """
+    if bed_config is None:
+        bed_config = {}
+    if not isinstance(bed_config, dict):
+        io.echo("bbsengine6 startup: bed_config must be an object", level="error")
+        return False
+
+    for config_key, package in _OPTIONAL_PROJECT_STARTUPS.items():
+        section = bed_config.get(config_key)
+        if section is None:
+            continue
+        if not isinstance(section, dict):
+            io.echo(
+                f"bbsengine6 startup: {config_key} config must be an object",
+                level="error",
+            )
+            return False
+        enabled = section.get("enabled", False)
+        required = section.get("required", False)
+        if not isinstance(enabled, bool) or not isinstance(required, bool):
+            io.echo(
+                f"bbsengine6 startup: {config_key}.enabled and .required must be booleans",
+                level="error",
+            )
+            return False
+        if not enabled:
+            if required:
+                io.echo(
+                    f"bbsengine6 startup: {config_key} is required but disabled",
+                    level="error",
+                )
+                return False
+            io.echo(
+                f"bbsengine6 startup: {config_key} disabled; skipping",
+                level="debug",
+            )
+            continue
+
+        try:
+            result = lib.runmodule(
+                args, "startup", package=package, pool=pool
+            )
+        except Exception as exc:
+            if required:
+                io.echo_traceback(f"bbsengine6.startup.main.{package}_chain:")
+                return False
+            io.echo(
+                f"bbsengine6 startup: optional {config_key} startup failed: {exc}",
+                level="warning",
+            )
+            continue
+        if result is False:
+            if required:
+                io.echo(
+                    f"bbsengine6 startup: required {config_key} startup failed",
+                    level="error",
+                )
+                return False
+            io.echo(
+                f"bbsengine6 startup: optional {config_key} startup failed; continuing",
+                level="warning",
+            )
+    return True
+
+
 def _report_objects_status(args, pool) -> None:
     """Report bbsengine6's object status from its shipped manifest. Read-only.
 
@@ -200,6 +279,10 @@ def main(args, **kwargs) -> bool:
     # for stage_one explicitly.
     caller_conn = kwargs.pop("conn", None)
     caller_pool = kwargs.pop("pool", None)
+    bed_config = kwargs.pop("bed_config", None)
+    if bed_config is None:
+        candidate = getattr(args, "bed_config", None)
+        bed_config = candidate if isinstance(candidate, dict) else None
     stage_kwargs = {k: v for k, v in kwargs.items() if k not in ("conn", "pool")}
 
     io.echo(f"bbsengine6.startup.120: trace", level="debug")
@@ -308,23 +391,11 @@ def main(args, **kwargs) -> bool:
     io.echo("bbsengine6 startup complete", level="ok")
     _report_objects_status(args, target_pool)
 
-    # --- project-module startup: postoffice ---
-    # Mirrors how casino chains into its own schema setup via the
-    # bbsengine6 module runner: invoke postoffice.startup.main through
-    # the same runmodule path that bin/postoffice uses. postoffice's
-    # __init__.init delegates to postoffice.startup.startup_main,
-    # identical in shape to casino's __init__.init delegating to
-    # casino.startup.checkcasino.
-    #
-    # Tolerate absence so bbsengine6.startup remains runnable in
-    # environments where mistermcfeely/postoffice is not installed
-    # (e.g., a CI matrix that only tests bbsengine6).
-    try:
-        if lib.runmodule(args, "startup", package="postoffice", pool=target_pool) is False:
-            io.echo("postoffice startup failed", level="error")
-            return False
-    except Exception:
-        io.echo_traceback("bbsengine6.startup.main.postoffice_chain:")
+    # Optional project startup hooks are controlled by Bed's loaded config.
+    # With no Bed config (e.g. a direct bbsengine6 startup), optional modules
+    # default to disabled.
+    if not _run_enabled_project_startups(args, bed_config, target_pool):
+        return False
 
     _maybe_subscribe_to_bed(args)
     return True
