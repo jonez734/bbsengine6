@@ -3,9 +3,8 @@
 
 from __future__ import annotations
 
-import unicodedata
-
 from bbsengine6 import bottombar, io
+from bbsengine6.io import terminal
 
 from ..common import EditorSession, EditorState, Justify
 from ..common.fileops import get_content
@@ -24,7 +23,7 @@ def render_line(line_num: int, group_id: int | None, soft_wrap: bool, text: str)
 
 def apply_justify(text: str, justify: Justify, width: int) -> str:
     text = text.replace("{f6}", "")
-    padding = max(0, width - _display_width(text))
+    padding = max(0, width - terminal.display_width(text))
 
     if justify == Justify.CENTER:
         left_padding = padding // 2
@@ -43,59 +42,11 @@ def render(state: EditorState, **kwargs) -> None:
     )
 
 
-def _char_width(char: str, column: int, tab_size: int = 8) -> int:
-    if char == "\t":
-        return tab_size - (column % tab_size)
-    if unicodedata.combining(char):
-        return 0
-    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-
-
-def _display_width(text: str, start_column: int = 0) -> int:
-    column = start_column
-    for char in text:
-        column += _char_width(char, column)
-    return column - start_column
-
-
-def _expand_tabs(text: str, start_column: int = 0) -> str:
-    output: list[str] = []
-    column = start_column
-    for char in text:
-        if char == "\t":
-            count = _char_width(char, column)
-            output.append(" " * count)
-            column += count
-        else:
-            output.append(char)
-            column += _char_width(char, column)
-    return "".join(output)
-
-
-def _slice_cells(text: str, offset: int, width: int) -> str:
-    """Return a terminal-cell slice without splitting a wide character."""
-    result: list[str] = []
-    column = 0
-    used = 0
-    for char in text:
-        char_width = _char_width(char, column)
-        next_column = column + char_width
-        if next_column <= offset:
-            column = next_column
-            continue
-        if column < offset:
-            # The left half of a wide glyph is scrolled away; leave a blank
-            # cell so following text stays aligned.
-            result.append(" ")
-            used += 1
-        elif used + char_width <= width:
-            result.append(char)
-            used += char_width
-        else:
-            break
-        column = next_column
-    result.append(" " * max(0, width - used))
-    return "".join(result)
+# Backwards-compatible private names; new code uses the shared io helpers.
+_char_width = terminal.char_width
+_display_width = terminal.display_width
+_expand_tabs = terminal.expand_tabs
+_slice_cells = terminal.slice_cells
 
 
 def _line_prefix(line_num: int, group_id: int | None, soft_wrap: bool) -> str:
@@ -126,10 +77,10 @@ def _ensure_visible(state: EditorState, pane_height: int, width: int) -> tuple[i
     content_width = max(1, width - prefix_width)
     line = state.buffer.lines[state.cursor_y].text if state.buffer.lines else ""
     line = line.removesuffix("{f6}")
-    expanded_line = _expand_tabs(line)
-    expanded_before = _expand_tabs(line[: state.cursor_x])
-    cursor_cell = _display_width(expanded_before)
-    if _display_width(expanded_line) <= content_width:
+    expanded_line = terminal.expand_tabs(line)
+    expanded_before = terminal.expand_tabs(line[: state.cursor_x])
+    cursor_cell = terminal.display_width(expanded_before)
+    if terminal.display_width(expanded_line) <= content_width:
         state.scroll_x = 0
     elif cursor_cell < state.scroll_x:
         state.scroll_x = cursor_cell
@@ -137,6 +88,45 @@ def _ensure_visible(state: EditorState, pane_height: int, width: int) -> tuple[i
         state.scroll_x = cursor_cell - content_width + 1
     state.scroll_x = max(0, state.scroll_x)
     return prefix_width, cursor_cell
+
+
+def _highlighted_row_parts(
+    state: EditorState,
+    line_index: int,
+    text: str,
+    shown_prefix: str,
+    shown_text: str,
+    prefix_width: int,
+    content_width: int,
+    width: int,
+    justify_padding: int,
+) -> tuple[str, str, str] | None:
+    """Split a rendered source row around the visible part of its search match."""
+    match = state.last_search_match
+    if match is None or match[0] != line_index or prefix_width >= width:
+        return None
+
+    _, match_start, match_end = match
+    if not 0 <= match_start < match_end <= len(text):
+        return None
+
+    start_cell = terminal.display_width(terminal.expand_tabs(text[:match_start]))
+    end_cell = terminal.display_width(terminal.expand_tabs(text[:match_end]))
+    start_cell += justify_padding - state.scroll_x
+    end_cell += justify_padding - state.scroll_x
+    visible_start = max(0, start_cell)
+    visible_end = min(content_width, end_cell)
+    if visible_start >= visible_end:
+        return None
+
+    before = terminal.slice_cells(shown_text, 0, visible_start)
+    highlighted = terminal.slice_cells(
+        shown_text, visible_start, visible_end - visible_start
+    )
+    after = terminal.slice_cells(
+        shown_text, visible_end, content_width - visible_end
+    )
+    return shown_prefix + before, highlighted, after
 
 
 def render_session(session: EditorSession, **kwargs) -> None:
@@ -206,6 +196,7 @@ def render_session(session: EditorSession, **kwargs) -> None:
                 if render_preview
                 else state.scroll_offset + row_offset
             )
+            highlighted_parts = None
             if markdown_preview and line_index < len(preview_lines):
                 preview_line = preview_lines[line_index]
                 row_text = preview_line.markup + " " * max(
@@ -214,26 +205,48 @@ def render_session(session: EditorSession, **kwargs) -> None:
             elif echo_preview and line_index < len(state.buffer.lines):
                 line = state.buffer.lines[line_index]
                 prefix = _line_prefix(line_index, line.group_id, line.soft_wrap)
-                display_line = prefix + _expand_tabs(line.text.removesuffix("{f6}"))
-                row_text = _slice_cells(display_line, 0, width) + "{/all}"
+                display_line = prefix + terminal.expand_tabs(
+                    line.text.removesuffix("{f6}")
+                )
+                row_text = terminal.slice_cells(display_line, 0, width) + "{/all}"
             elif not render_preview and line_index < len(state.buffer.lines):
                 line = state.buffer.lines[line_index]
                 text = line.text.removesuffix("{f6}")
                 prefix = _line_prefix(line_index, line.group_id, line.soft_wrap)
-                shown_prefix = _slice_cells(prefix, 0, prefix_width)
-                expanded_text = _expand_tabs(text)
+                shown_prefix = terminal.slice_cells(prefix, 0, prefix_width)
+                expanded_text = terminal.expand_tabs(text)
+                justify_padding = 0
                 if (
                     line.justify != Justify.LEFT
                     and state.scroll_x == 0
-                    and _display_width(expanded_text) <= content_width
+                    and terminal.display_width(expanded_text) <= content_width
                 ):
+                    padding = content_width - terminal.display_width(expanded_text)
+                    if line.justify == Justify.CENTER:
+                        justify_padding = padding // 2
+                    else:
+                        justify_padding = padding
                     shown_text = apply_justify(expanded_text, line.justify, content_width)
                 else:
-                    shown_text = _slice_cells(expanded_text, state.scroll_x, content_width)
+                    shown_text = terminal.slice_cells(
+                        expanded_text, state.scroll_x, content_width
+                    )
                 display_line = shown_prefix + shown_text
-                row_text = _slice_cells(display_line, 0, width)
+                row_text = terminal.slice_cells(display_line, 0, width)
+                highlighted_parts = _highlighted_row_parts(
+                    state,
+                    line_index,
+                    text,
+                    shown_prefix,
+                    shown_text,
+                    prefix_width,
+                    content_width,
+                    width,
+                    justify_padding,
+                )
             else:
                 row_text = " " * width
+                highlighted_parts = None
             screen_line = screen_row + row_offset
             io.echo(
                 f"{{curpos:{screen_line},1}}",
@@ -241,15 +254,34 @@ def render_session(session: EditorSession, **kwargs) -> None:
                 wordwrap=False,
                 flush=False,
             )
-            io.echo(
-                row_text,
-                end="",
-                wordwrap=False,
-                flush=False,
-                emoji=not markdown_preview,
-                literal=not render_preview,
-                style_only=echo_preview,
-            )
+            if highlighted_parts is None:
+                io.echo(
+                    row_text,
+                    end="",
+                    wordwrap=False,
+                    flush=False,
+                    emoji=not markdown_preview,
+                    literal=not render_preview,
+                    style_only=echo_preview,
+                )
+            else:
+                before, highlighted, after = highlighted_parts
+                for segment, literal in (
+                    (before, True),
+                    ("{inverse}", False),
+                    (highlighted, True),
+                    ("{/inverse}", False),
+                    (after, True),
+                ):
+                    if segment:
+                        io.echo(
+                            segment,
+                            end="",
+                            wordwrap=False,
+                            flush=False,
+                            emoji=True,
+                            literal=literal,
+                        )
 
         if window_index == session.active_index:
             if render_preview:

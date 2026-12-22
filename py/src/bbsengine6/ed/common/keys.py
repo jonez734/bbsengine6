@@ -31,9 +31,13 @@ def handle_key(
     global _editor_state_ref
     _editor_state_ref = state
 
-    from .commands import _set_transient_message, dispatch_key
+    from .commands import _end_typing_group, _set_transient_message, dispatch_key
+
+    if ch is None or len(ch) != 1 or not ch.isprintable():
+        _end_typing_group(state)
 
     if dispatch_key(state, session, ch):
+        _end_typing_group(state)
         return state
 
     if ch is None:
@@ -45,7 +49,11 @@ def handle_key(
             return state
         from .commands import record_buffer_edit
 
-        record_buffer_edit(state, lambda: buffer.insert_char(state, ch))
+        record_buffer_edit(
+            state,
+            lambda: buffer.insert_char(state, ch),
+            group_typing=True,
+        )
 
     return state
 

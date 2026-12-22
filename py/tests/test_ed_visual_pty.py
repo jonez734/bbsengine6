@@ -98,6 +98,45 @@ def test_search_prompt_input_starts_after_bottom_bar_label():
         screen.close()
 
 
+def test_ctrl_l_moves_to_next_match_on_pty():
+    screen = Screen(VISUAL_EDITOR_PROGRAM, rows=24, cols=80)
+    try:
+        screen.pump(0.3)
+        screen.type("red red", pause=0.25)
+        screen.key("\x01", pause=0.25)  # Ctrl-A: return to the start of the row
+        screen.key(b"\x0bf", pause=0.25)  # Ctrl-K F: search
+        assert screen.wait_for("Find:"), screen.text()
+        screen.type("red", pause=0.25)
+        screen.key("\r", pause=0.25)
+        assert screen.wait_for("Options:"), screen.text()
+        screen.key("\r", pause=0.25)
+
+        source_row = screen.find("1: red red")
+        assert source_row is not None, screen.text()
+        assert screen.cursor() == (source_row, 3), screen.text()
+        assert screen.screen.buffer[source_row][3].reverse, screen.text()
+        assert not screen.screen.buffer[source_row][7].reverse, screen.text()
+
+        screen.key("\x0c", pause=0.25)  # Ctrl-L: next match
+        assert screen.cursor() == (source_row, 7), screen.text()
+        assert not screen.screen.buffer[source_row][3].reverse, screen.text()
+        assert screen.screen.buffer[source_row][7].reverse, screen.text()
+
+        screen.key("\x0c", pause=0.25)
+        assert not screen.screen.buffer[source_row][7].reverse, screen.text()
+        screen.key("\x0c", pause=0.25)
+        assert screen.cursor() == (source_row, 7), screen.text()
+        assert not screen.screen.buffer[source_row][7].reverse, screen.text()
+
+        screen.key(b"\x0bx", pause=0.25)
+        assert screen.wait_for("Modified:"), screen.text()
+        screen.key("d", pause=0.25)
+        screen.wait_exit()
+        assert screen.result() == repr("red red")
+    finally:
+        screen.close()
+
+
 def test_filename_prompt_input_starts_after_bottom_bar_label():
     screen = Screen(VISUAL_EDITOR_PROGRAM, rows=24, cols=80)
     try:

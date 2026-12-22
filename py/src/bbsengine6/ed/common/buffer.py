@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import unicodedata
+from bbsengine6.io import terminal
 
 from .state import BufferLine, EditorState
 
@@ -138,7 +138,7 @@ def wrap_line(state: EditorState, **kwargs) -> EditorState:
     for i, char in enumerate(text):
         if char == " " and cell < width:
             last_space = i
-        cell += _char_width(char, cell)
+        cell += terminal.char_width(char, cell)
         if cell >= width:
             break
 
@@ -262,19 +262,9 @@ def _without_hard_return(text: str) -> str:
     return text.removesuffix("{f6}")
 
 
-def _char_width(char: str, column: int) -> int:
-    if char == "\t":
-        return 8 - column % 8
-    if unicodedata.combining(char):
-        return 0
-    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
-
-
-def _display_width(text: str) -> int:
-    column = 0
-    for char in text:
-        column += _char_width(char, column)
-    return column
+# Keep the former private helpers available to editor callers.
+_char_width = terminal.char_width
+_display_width = terminal.display_width
 
 
 def _wrap_width(state: EditorState, line: BufferLine | None = None) -> int:
@@ -296,4 +286,4 @@ def _cursor_cell(state: EditorState) -> int:
     if line is None:
         return 0
     text = _without_hard_return(line.text)
-    return _display_width(text[: state.cursor_x])
+    return terminal.display_width(text[: state.cursor_x])

@@ -118,6 +118,9 @@ def mark_clean(state: EditorState) -> None:
         cursor_y=state.cursor_y,
     )
     state.modified = False
+    state.undo_stack.clear()
+    state.redo_stack.clear()
+    state.last_typing_at = None
 
 
 def _line_text(line: BufferLine) -> str:

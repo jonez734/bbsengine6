@@ -21,6 +21,7 @@ from .state import BufferLine, BufferSnapshot, EditorBuffer, EditorSession, Edit
 Command = Callable[[EditorState, EditorSession | None], None]
 COMMANDS: dict[tuple[str, ...], Command] = {}
 _PREFIX = ("KEY_CTRL_K",)
+UNDO_TYPING_PAUSE = 1.0
 
 
 def register_command(sequence: tuple[str, ...], callback: Command) -> None:
@@ -39,6 +40,10 @@ def _normalize_key(key: str) -> str:
         return "KEY_CTRL_K"
     if key == "\x1a":
         return "KEY_CTRL_Z"
+    if key == "\x1f":
+        return "KEY_CTRL_UNDERSCORE"
+    if key in ("\x0c", "KEY_FF", "CTRL_L"):
+        return "KEY_CTRL_L"
     if key == "\x12":
         return "KEY_CTRL_R"
     if key == "\x03":
@@ -64,6 +69,8 @@ def _restore(state: EditorState, snapshot: BufferSnapshot) -> None:
     state.buffer.final_newline = snapshot.final_newline
     state.cursor_x = snapshot.cursor_x
     state.cursor_y = snapshot.cursor_y
+    state.last_search_match = None
+    state.last_search_anchor = None
     clean = state.clean_snapshot
     state.modified = not (
         clean is not None
@@ -81,7 +88,16 @@ def _changed(state: EditorState, snapshot: BufferSnapshot) -> bool:
     )
 
 
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _end_typing_group(state: EditorState) -> None:
+    state.last_typing_at = None
+
+
 def _run(state: EditorState, callback: Command, session: EditorSession | None) -> None:
+    _end_typing_group(state)
     if (
         session is not None
         and session.render_mode != "raw"
@@ -91,18 +107,46 @@ def _run(state: EditorState, callback: Command, session: EditorSession | None) -
         return
     before = _snapshot(state)
     callback(state, session)
-    if callback not in (_undo, _redo) and _changed(state, before):
-        state.undo_stack.append(before)
-        state.redo_stack.clear()
+    if _changed(state, before):
+        state.last_search_match = None
+        state.last_search_anchor = None
+        if callback not in (_undo, _redo):
+            state.undo_stack.append(before)
+            state.redo_stack.clear()
 
 
-def record_buffer_edit(state: EditorState, operation: Callable[[], None]) -> None:
-    """Apply a direct text edit and add one undo checkpoint if it changed text."""
+def record_buffer_edit(
+    state: EditorState,
+    operation: Callable[[], None],
+    *,
+    group_typing: bool = False,
+) -> None:
+    """Apply a direct edit and record an undo checkpoint if it changed text.
+
+    Consecutive printable-key edits within ``UNDO_TYPING_PAUSE`` share the
+    checkpoint created by the first character in their typing group.
+    """
+    now = _monotonic() if group_typing else None
+    continues_typing = (
+        group_typing
+        and state.last_typing_at is not None
+        and now is not None
+        and now - state.last_typing_at < UNDO_TYPING_PAUSE
+    )
+    if not group_typing:
+        _end_typing_group(state)
+
     before = _snapshot(state)
     operation()
     if _changed(state, before):
-        state.undo_stack.append(before)
+        if not continues_typing:
+            state.undo_stack.append(before)
         state.redo_stack.clear()
+        state.last_search_match = None
+        state.last_search_anchor = None
+        state.last_typing_at = now if group_typing else None
+    else:
+        _end_typing_group(state)
 
 
 def dispatch_key(state: EditorState, session: EditorSession | None, key: str | None) -> bool:
@@ -230,7 +274,7 @@ def _save_as_needed(state: EditorState, session: EditorSession | None) -> bool:
         target = _prompt_filename(
             state,
             session,
-            "Save as: ",
+            "{promptcolor}Save as:{inputcolor} ",
             verify=_verify_save_directory,
         )
         if not target:
@@ -655,6 +699,11 @@ def _find(state: EditorState, session: EditorSession | None) -> None:
     if bounds is None:
         return
     first_line, last_line = bounds
+    state.last_search_query = query
+    state.last_search_ignore_case = ignore_case
+    state.last_search_within_block = "K" in options
+    state.last_search_match = None
+    state.last_search_anchor = None
 
     if "R" in options:
         replacement = _prompt_text(state, session, "Replace with: ")
@@ -683,6 +732,48 @@ def _find(state: EditorState, session: EditorSession | None) -> None:
         state.message = "No match"
         return
     state.cursor_y, state.cursor_x = found[0], found[1]
+    state.last_search_match = found
+    state.last_search_anchor = found
+    state.message = "Match found"
+
+
+def _next_match(state: EditorState, _session: EditorSession | None) -> None:
+    query = state.last_search_query
+    if not query:
+        state.message = "No previous search"
+        return
+
+    previous = state.last_search_anchor
+    state.last_search_match = None
+    bounds = _matching_lines(state, state.last_search_within_block)
+    if bounds is None:
+        if not state.last_search_within_block and not state.buffer.lines:
+            state.message = "No match"
+        return
+
+    first_line, last_line = bounds
+    start_line, start_col = state.cursor_y, state.cursor_x
+    if previous is not None and (state.cursor_y, state.cursor_x) == previous[:2]:
+        # Advance one character from the previous start so overlapping literal
+        # matches can be found without repeating the current one.
+        start_line, start_col = previous[0], previous[1] + 1
+
+    found = _find_next(
+        state,
+        query,
+        start_line,
+        start_col,
+        first_line,
+        last_line,
+        state.last_search_ignore_case,
+    )
+    if found is None:
+        state.message = "No match"
+        return
+
+    state.cursor_y, state.cursor_x = found[0], found[1]
+    state.last_search_match = found
+    state.last_search_anchor = found
     state.message = "Match found"
 
 
@@ -710,6 +801,8 @@ def _open(state: EditorState, session: EditorSession | None) -> None:
     state.filepath = str(target)
     state.buffer = loaded
     state.cursor_x = state.cursor_y = state.scroll_offset = state.scroll_x = 0
+    state.last_search_match = None
+    state.last_search_anchor = None
     state.undo_stack.clear()
     state.redo_stack.clear()
     state.block_start = state.block_end = None
@@ -839,7 +932,9 @@ def _register_defaults() -> None:
         ("KEY_TAB",): _insert_tab,
         ("KEY_INSERT",): _toggle_overwrite,
         ("KEY_CTRL_Z",): _undo,
+        ("KEY_CTRL_UNDERSCORE",): _undo,
         ("KEY_CTRL_R",): _redo,
+        ("KEY_CTRL_L",): _next_match,
         ("KEY_F1",): _help,
         ("KEY_F2",): _notifications,
         ("KEY_F3",): _toggle_render_mode,

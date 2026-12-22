@@ -157,6 +157,115 @@ def test_overwrite_undo_and_redo() -> None:
     assert state.buffer.lines[0].text == "crt"
 
 
+def test_ctrl_underscore_undoes_continuous_typing_as_one_group(monkeypatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(commands, "_monotonic", lambda: now[0])
+    state = create_editor_state(test_mode=True)
+    state.buffer.lines = [BufferLine("")]
+    mark_clean(state)
+
+    handle_key("h", state)
+    now[0] = 0.5
+    handle_key("i", state)
+    assert state.buffer.lines[0].text == "hi"
+
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == ""
+    assert not state.modified
+
+    handle_key("\x12", state)
+    assert state.buffer.lines[0].text == "hi"
+
+
+def test_typing_undo_group_starts_after_one_second_pause(monkeypatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(commands, "_monotonic", lambda: now[0])
+    state = create_editor_state(test_mode=True)
+    state.buffer.lines = [BufferLine("")]
+    mark_clean(state)
+
+    handle_key("a", state)
+    now[0] = 0.5
+    handle_key("b", state)
+    now[0] = 1.5
+    handle_key("c", state)
+
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == "ab"
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == ""
+
+
+def test_navigation_and_commands_end_typing_undo_group(monkeypatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(commands, "_monotonic", lambda: now[0])
+    state = create_editor_state(test_mode=True)
+    state.buffer.lines = [BufferLine("")]
+    mark_clean(state)
+
+    handle_key("a", state)
+    handle_key("KEY_LEFT", state)
+    now[0] = 0.1
+    handle_key("b", state)
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == "a"
+
+    handle_key("KEY_INSERT", state)
+    now[0] = 0.2
+    handle_key("c", state)
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == "a"
+
+
+def test_successful_save_resets_undo_and_redo_boundary(tmp_path) -> None:
+    path = tmp_path / "document.txt"
+    path.write_text("before\n", encoding="utf-8")
+    state = create_editor_state(filepath=str(path), test_mode=True)
+    state.buffer.lines = [BufferLine("before")]
+    mark_clean(state)
+    state.cursor_x = len("before")
+
+    handle_key("!", state)
+    assert state.undo_stack
+    assert save_file(state)
+    assert state.undo_stack == []
+    assert state.redo_stack == []
+    assert state.last_typing_at is None
+    assert path.read_text(encoding="utf-8") == "before!\n"
+
+    handle_key("?", state)
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == "before!"
+    assert not state.modified
+    handle_key("\x1f", state)
+    assert state.buffer.lines[0].text == "before!"
+
+    handle_key("?", state)
+    handle_key("\x1a", state)
+    assert state.redo_stack
+    assert save_file(state)
+    assert state.undo_stack == []
+    assert state.redo_stack == []
+
+
+def test_failed_save_preserves_undo_and_redo_history(tmp_path) -> None:
+    state = create_editor_state(filepath=str(tmp_path), test_mode=True)
+    state.buffer.lines = [BufferLine("")]
+    mark_clean(state)
+
+    handle_key("a", state)
+    handle_key("KEY_LEFT", state)
+    handle_key("b", state)
+    handle_key("\x1a", state)
+    undo_before = list(state.undo_stack)
+    redo_before = list(state.redo_stack)
+    assert undo_before and redo_before
+
+    assert not save_file(state)
+    assert state.undo_stack == undo_before
+    assert state.redo_stack == redo_before
+
+
 def test_block_copy_and_move() -> None:
     session = make_session(["one", "two", "three", "four"])
     state = session.active
@@ -334,6 +443,68 @@ def test_find_respects_block_scope_and_read_only_lines() -> None:
     send(session, "f")
     assert state.cursor_y == 1
     assert not state.modified
+
+
+def test_ctrl_l_repeats_last_find_forward_without_wrapping() -> None:
+    session = make_session(["red red", "red"], "red", "")
+    state = session.active
+    send(session, "KEY_CTRL_K")
+    send(session, "f")
+    assert (state.cursor_y, state.cursor_x) == (0, 0)
+
+    send(session, "\x0c")
+    assert (state.cursor_y, state.cursor_x) == (0, 4)
+    send(session, "\x0c")
+    assert (state.cursor_y, state.cursor_x) == (1, 0)
+    send(session, "\x0c")
+    assert (state.cursor_y, state.cursor_x) == (1, 0)
+    assert state.message == "No match"
+    assert state.last_search_match is None
+
+    send(session, "\x0c")
+    assert (state.cursor_y, state.cursor_x) == (1, 0)
+    assert state.message == "No match"
+    assert state.last_search_match is None
+
+
+def test_ctrl_l_finds_overlapping_matches() -> None:
+    session = make_session(["aaaa"], "aa", "")
+    state = session.active
+    send(session, "KEY_CTRL_K")
+    send(session, "f")
+    assert state.cursor_x == 0
+
+    send(session, "\x0c")
+    assert state.cursor_x == 1
+
+
+def test_ctrl_l_accepts_legacy_form_feed_key_name() -> None:
+    session = make_session(["red red"], "red", "")
+    state = session.active
+    send(session, "KEY_CTRL_K")
+    send(session, "f")
+    send(session, "KEY_FF")
+    assert state.cursor_x == 4
+
+
+def test_ctrl_l_reuses_case_and_block_search_options() -> None:
+    session = make_session(["needle", "NEEDLE", "needle"], "needle", "IK")
+    state = session.active
+    state.block_start = (1, 0)
+    state.block_end = (1, 6)
+    send(session, "KEY_CTRL_K")
+    send(session, "f")
+    assert (state.cursor_y, state.cursor_x) == (1, 0)
+
+    send(session, "\x0c")
+    assert (state.cursor_y, state.cursor_x) == (1, 0)
+    assert state.message == "No match"
+
+
+def test_ctrl_l_without_previous_search_reports_message() -> None:
+    session = make_session(["needle"])
+    send(session, "\x0c")
+    assert session.active.message == "No previous search"
 
 
 def test_window_split_and_cycle() -> None:

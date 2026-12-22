@@ -1,17 +1,16 @@
 # candidates for shared bbsengine6 utilities
 
-This is an investigation list, not a request to refactor immediately. Keep editor
-behavior stable and promote a helper only when another caller needs the same
-contract or the helper clearly belongs in the shared IO layer.
+This list tracks possible shared utilities. Keep editor behavior stable and
+promote a helper only when another caller needs the same contract or the helper
+clearly belongs in the shared IO layer.
 
 ## Candidate extractions
 
-- [ ] **Terminal cell text helpers** — evaluate moving `_char_width`,
-  `_display_width`, `_expand_tabs`, and `_slice_cells` from
-  `ed/visual/render.py` to a shared module such as `bbsengine6.io.terminal_text`.
-  Preserve tab stops, combining-mark widths, wide/full-width characters,
-  offsets through wide glyphs, and clipping/padding behavior. Add shared tests
-  before migrating editor callers.
+- [x] **Terminal cell text helpers** — `bbsengine6.io.terminal` owns
+  `char_width`, `display_width`, `expand_tabs`, and `slice_cells`. The editor
+  renderer, buffer wrapping, and Markdown renderer share the helpers. Tests pin
+  tab stops, combining marks, wide/full-width characters, offsets through wide
+  glyphs, and clipping/padding behavior.
 - [ ] **Multi-key sequence dispatch** — consider extracting key-name
   normalization, sequence registration, prefix tracking/timeouts, and unknown
   sequence handling from `ed/common/commands.py` to `bbsengine6.io` if another
@@ -27,6 +26,8 @@ contract or the helper clearly belongs in the shared IO layer.
 
 - `bbsengine6.io.markdown` owns Markdown-to-terminal rendering; `ed` consumes it
   for Markdown Preview.
+- `bbsengine6.io.terminal` owns display-cell measurement, tab expansion,
+  and cell slicing for terminal renderers.
 - `bbsengine6.util.inputfilename()` owns filename completion and path expansion;
   editor modes should call it rather than reimplementing filename input.
 - `bbsengine6.bottombar` owns the shared fragment registry and screen lifecycle;

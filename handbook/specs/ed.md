@@ -100,8 +100,10 @@ by insertion at the wrap boundary; deleting text does not yet rebuild all affect
 - Insert mode inserts characters; Insert toggles overwrite mode. Tab inserts a literal tab, displayed at an eight-cell
   tab stop.
 - Enter splits a hard line. Backspace/Delete behavior at line ends is described above.
-- Undo/redo use per-state snapshots of lines, newline/EOF metadata, and cursor position. Typed edits and command-level
-  block/replacement edits create undo units; saving updates the clean baseline.
+- Undo/redo use per-state snapshots of lines, newline/EOF metadata, and cursor position. Consecutive typed characters
+  share one undo unit until a one-second pause, navigation, or another command; command-level block/replacement edits
+  remain individual undo units. A successful save updates the clean baseline and clears undo/redo history, so undo
+  cannot cross a save boundary.
 - Read-only rows reject character insert/delete and hard-line split/join. Copy can read such rows; moving a block that
   contains a read-only row is refused.
 
@@ -117,8 +119,10 @@ suffix. An unknown suffix rings the bell and is consumed. A prefix timeout clear
 editor open. Normal idle reads use a two-second timeout so the visual loop can refresh terminal dimensions.
 
 `handle_key` first offers the key to the sequence dispatcher, then inserts an unconsumed printable one-character key.
-Ctrl-Z and Ctrl-R normalize to undo and redo. Ctrl-C is normally the input layer's interrupt; during individual
-replacement it is caught locally and cancels only the replacement loop.
+Ctrl-Z and Ctrl-_ normalize to undo; Ctrl-R normalizes to redo; Ctrl-L repeats the last search forward. Consecutive
+typed characters within one second share a single undo unit, with navigation or any command ending the group. Ctrl-C is
+normally the input layer's interrupt; during individual replacement it is caught locally and cancels only the replacement
+loop.
 
 ## Visual-mode bindings
 
@@ -132,7 +136,8 @@ replacement it is caught locally and cancels only the replacement loop.
 | Enter | Insert a hard line break. |
 | Tab | Insert a tab character. |
 | Insert | Toggle insert/overwrite mode. |
-| Ctrl-Z / Ctrl-R | Undo / redo. |
+| Ctrl-_ / Ctrl-Z / Ctrl-R | Undo on Ctrl-_ or Ctrl-Z; redo on Ctrl-R. |
+| Ctrl-L | Find the next match forward, reusing the last query, case setting, and block scope; does not wrap. |
 | F1 / F2 | Show editor help / notifications for the session moniker. |
 | F3 | Cycle Raw source → Markdown Preview → Echo Preview → Raw for the whole session. |
 | Ctrl-K+B | Set or reposition the block beginning. Retains the current end marker. |
@@ -189,6 +194,12 @@ Ctrl-K+F prompts for a literal search term, then for an option string. The optio
 Search is line-based, literal (the query is escaped before regex matching), and does not wrap at EOF. Forward search
 starts at the current cursor; backward search selects the prior match. Read-only rows can be searched but are skipped by
 replacement.
+
+Ctrl-L repeats the most recent query forward, retaining its case-insensitive and block-scope options. It advances beyond
+the current match while allowing overlapping matches. The active match is highlighted with inverse video; Ctrl-L clears
+that highlight before advancing, then highlights the next result. If no result remains, the old highlight is cleared. It
+stays exhausted on repeated Ctrl-L rather than returning to the final result. It reports “No previous search” until
+Ctrl-K+F has set a query.
 
 - Replace-all reports the number of replacements.
 - Individual replacement visits matches in the chosen direction and asks `Y/n` for each one. Ctrl-C stops the loop;

@@ -62,6 +62,12 @@ class EditorState:
     clean_snapshot: BufferSnapshot | None = None
     undo_stack: list[BufferSnapshot] = field(default_factory=list)
     redo_stack: list[BufferSnapshot] = field(default_factory=list)
+    last_typing_at: float | None = None
+    last_search_query: str | None = None
+    last_search_ignore_case: bool = False
+    last_search_within_block: bool = False
+    last_search_match: tuple[int, int, int] | None = None
+    last_search_anchor: tuple[int, int, int] | None = None
     message: str = ""
     transient_message: str = ""
     transient_message_expires_at: float | None = None
