@@ -343,6 +343,32 @@ def test_f1_help_callback_is_passed_to_the_line_reader(monkeypatch):
 
 
 @pytest.mark.unit
+def test_run_inbox_initializes_and_restores_bottombar_when_unowned(monkeypatch):
+    calls = []
+    monkeypatch.setattr(inbox.bottombar, "is_initialized", lambda: False)
+    monkeypatch.setattr(inbox.bottombar, "init", lambda: calls.append("init"))
+    monkeypatch.setattr(inbox.bottombar, "shutdown", lambda: calls.append("shutdown"))
+    monkeypatch.setattr(inbox.io, "inputstring", lambda *a, **k: "quit")
+    monkeypatch.setattr(inbox.io, "echo", lambda *a, **k: None)
+
+    assert run_inbox(FakeClient(), "alice") is True
+    assert calls == ["init", "shutdown"]
+
+
+@pytest.mark.unit
+def test_run_inbox_leaves_host_owned_bottombar_alone(monkeypatch):
+    calls = []
+    monkeypatch.setattr(inbox.bottombar, "is_initialized", lambda: True)
+    monkeypatch.setattr(inbox.bottombar, "init", lambda: calls.append("init"))
+    monkeypatch.setattr(inbox.bottombar, "shutdown", lambda: calls.append("shutdown"))
+    monkeypatch.setattr(inbox.io, "inputstring", lambda *a, **k: "quit")
+    monkeypatch.setattr(inbox.io, "echo", lambda *a, **k: None)
+
+    assert run_inbox(FakeClient(), "alice") is True
+    assert calls == []
+
+
+@pytest.mark.unit
 def test_discard_exit_never_calls_commit(monkeypatch):
     client = FakeClient(messages=[{"id": 7, "status": "pending"}])
     inputs = iter(["read 7", "quit"])

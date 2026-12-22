@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
-from bbsengine6 import io
+from bbsengine6 import bottombar, io
 from bbsengine6.menu_next import MenuOption, read_menu
 
 
@@ -518,7 +518,7 @@ def _save_prompt(*, uncertain: bool = False) -> str:
     return (choice or "C").upper()
 
 
-def run_inbox(
+def _run_inbox_loop(
     client: Any,
     moniker: str,
     *,
@@ -690,6 +690,29 @@ def run_inbox(
         io.echo("Message changes saved.", level="ok")
         workspace.clear_uncertain_cache()
         return True
+
+
+def run_inbox(
+    client: Any,
+    moniker: str,
+    *,
+    is_sysop: bool = False,
+    workspace: Optional[InboxWorkspace] = None,
+) -> bool:
+    """Run the inbox, initializing the terminal bar only when no host owns it."""
+    owns_bottombar = not bottombar.is_initialized()
+    if owns_bottombar:
+        bottombar.init()
+    try:
+        return _run_inbox_loop(
+            client,
+            moniker,
+            is_sysop=is_sysop,
+            workspace=workspace,
+        )
+    finally:
+        if owns_bottombar:
+            bottombar.shutdown()
 
 
 def init(args: argparse.Namespace, **kwargs: dict) -> Optional[bool]:

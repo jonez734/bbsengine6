@@ -13,4 +13,6 @@ remains the short S/D/C prompt with Cancel as its default.
 - [x] Route F1/`KEY_HELP`, typed `help`, and `?` to the same help display.
 - [x] Add regression tests for string commands, arguments, help paths, and the
   unchanged save prompt.
+- [x] Initialize the bottombar only when the inbox owns it, and restore it on
+  exit without shutting down a host-owned bottombar.
 - [x] Run focused inbox and `menu_next` tests.
