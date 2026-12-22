@@ -1,18 +1,26 @@
 # bbsengine6.md2tpl Specification
 
+> **Status: DEPRECATED.** `md2tpl` is a legacy manual converter. It is not used by the default handbook build/deploy path
+> or by request-time PHP web rendering. Python-Markdown is optional and is required only for this legacy converter.
+
 ## Summary
 
-`md2tpl.py` is a build-time tool that converts markdown files into Smarty `.tmpl` templates for use in the BBS engine web interface.
+`md2tpl.py` converts Markdown files into Smarty `.tmpl` templates for legacy/manual use. The current PHP web path parses
+Markdown at request time with `bbsengine6\markdown\renderHtml()`; the default handbook target stages `.md` files and
+does not invoke `md2tpl`.
 
 ## Brief Description
 
-A Python CLI tool that parses markdown files, optionally extracts frontmatter metadata, converts the markdown body to HTML, and outputs Smarty templates that extend `blurb.tmpl`. Designed to mirror the SASS workflow: write content in markdown, build to Smarty templates.
+A deprecated Python CLI tool that parses Markdown files, optionally extracts frontmatter metadata, converts the body to
+HTML, and emits Smarty templates that extend `blurb.tmpl`. It remains available for explicitly requested legacy
+conversions.
 
 **Metadata Priority:** In bbsengine6, blurb metadata (title, author, date, sigs, etc.) comes from PostgreSQL. Frontmatter is optional and acts as a **hardcoded override** if you need to hardcode values in the source file rather than pulling from the DB.
 
 ## Use Case
 
-Content authors write documentation in markdown (e.g., handbook pages). At build time, `md2tpl` converts these to Smarty templates that can be rendered by the BBS engine's web PHP pages. The rendered page pulls metadata from the database, not the markdown source.
+The supported handbook workflow stages Markdown sources for request-time PHP rendering. `md2tpl` is outside that flow;
+its `convert-tmpl` target remains a deprecated manual compatibility helper.
 
 ## Public API
 
@@ -159,7 +167,7 @@ The generated templates extend `blurb.tmpl`, which provides the following struct
 
 ## Dependencies
 
-- `markdown` (PyPI) -- Markdown parsing
+- `markdown` (PyPI) — optional `legacy-md2tpl` extra; not part of core runtime dependencies
 - Standard library: `argparse`, `re`, `sys`, `pathlib`
 
 ## Makefile Integration

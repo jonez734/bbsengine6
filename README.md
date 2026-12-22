@@ -137,7 +137,7 @@ bbsengine6/
 │   │   ├── blurb.py  bottombar.py  common.py  conf.py
 │   │   ├── database.py  editor.py  engine.py  folder.py  form.py
 │   │   ├── getdate.py  input.py  inputdate.py  invite.py
-│   │   ├── listbox.py  listboxcursor.py  md2tpl.py  menu.py
+│   │   ├── listbox.py  listboxcursor.py  md2tpl.py (deprecated)  menu.py
 │   │   ├── menu_next/           MenuOption registry
 │   │   ├── message.py  module.py  pgrole.py  readfile.py
 │   │   ├── screen.py  sig.py  util.py

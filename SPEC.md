@@ -124,7 +124,7 @@ The package lives at `py/src/bbsengine6/`.
 | `invite.py`                  | Generic invite-code DAL                            |
 | `listbox.py`                 | Scrollable TUI listbox widget                      |
 | `listboxcursor.py`           | Cursor helper for listbox                          |
-| `md2tpl.py`                  | Markdown → Smarty `.tmpl` converter                |
+| `md2tpl.py`                  | Deprecated manual Markdown → Smarty `.tmpl` converter (optional dependency) |
 | `menu.py`                    | TUI menu widget                                    |
 | `message.py`                 | Unified pub/sub with channel persistence           |
 | `module.py`                  | Module-registry / plugin loader                    |
@@ -325,7 +325,7 @@ for each subsystem:
 | `blurb.md`                            | Content entity                                     |
 | `folder.md`                           | ltree-backed folder hierarchy                     |
 | `bottombar.md`                        | Per-package fragment registry                     |
-| `md2tpl.md`                           | Markdown → Smarty template converter             |
+| `md2tpl.md`                           | Deprecated legacy Markdown → Smarty converter    |
 
 Historical specs that have been folded into the canonical set above
 and removed from disk: `BBSENGINE6_NOTIFYD_*.md` (10 files),
@@ -535,4 +535,3 @@ Async DAL: not yet provided. The current implementation is fully sync
 (via `bbsengine6.database.getpool` / `pool.connection()`); an async
 counterpart under `bbsengine6.message.dal.aio/` would mirror
 `casino/dal/aiosql/` once a consumer needs it.
-

@@ -1,6 +1,6 @@
 # bbsengine6 Module Dependencies
 
-> Status: canonical. Last updated 2026-09-04.
+> Status: canonical. Last updated 2026-12-18.
 > Cross-package matrix only. Console-package sub-dependency maps
 > live in [`./console.md`](./console.md); the net layer is
 > documented in [`./net-layer.md`](./net-layer.md). The legacy
@@ -223,7 +223,9 @@ python-dateutil               (getdate.py)
 
 ```
 wcwidth                      terminal width (io.terminal fallback)
-bed.client.connection        only consumed by startup.message_subscription
+bed.client.connection        startup.message_subscription and optional message inbox transport
+bed.tools._token             lazily consumed by optional message inbox transport
+markdown                     dev/legacy-md2tpl extra only; not a runtime/editor dependency
 ```
 
 ### 3.4 PHP (required)

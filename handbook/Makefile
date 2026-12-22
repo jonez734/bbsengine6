@@ -28,8 +28,10 @@ stage:
 		. $(WWWSTAGE)html/handbook/$(VERSION)/
 	@echo "✓ Handbook sources staged to $(WWWSTAGE)html/handbook/$(VERSION)/"
 
-# Convert markdown to Smarty templates
+# DEPRECATED manual compatibility target. The default stage/deploy path copies
+# Markdown for request-time PHP rendering and does not run this converter.
 convert-tmpl:
+	@echo "DEPRECATED: convert-tmpl is a legacy helper; install the bbsengine6 legacy-md2tpl extra to use it." >&2
 	@echo "Converting markdown files to Smarty templates..."
 	@find . -name "*.md" -not -name "*.md~" | while read f; do \
 		PYTHONPATH=/home/opencode/data/work/bbsengine6/py/src python3 -m bbsengine6.md2tpl "$$f"; \
@@ -48,7 +50,7 @@ clean:
 help:
 	@echo "Handbook Makefile targets:"
 	@echo "  make stage          - Stage handbook sources (.md etc.) to HANDBOOKDIR for runtime rendering"
-	@echo "  make convert-tmpl  - Convert markdown files to Smarty templates (developer helper)"
+	@echo "  make convert-tmpl  - DEPRECATED: legacy Markdown-to-Smarty conversion helper"
 	@echo "  make clean         - Remove backup files and temp content"
 	@echo "  make help          - Display this help message"
 	@echo ""

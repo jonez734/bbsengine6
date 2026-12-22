@@ -149,7 +149,7 @@ verified against `ls py/src/bbsengine6/`.
 | `input.py` / `inputdate.py` | Wrapper around `io.input`. |
 | `invite.py` | Generic invite-code DAL on `engine.__invite`. |
 | `listbox.py` / `listboxcursor.py` | Paginated TUI listbox widget. |
-| `md2tpl.py` | Markdown → Smarty `.tmpl` converter. |
+| `md2tpl.py` | Deprecated manual Markdown → Smarty `.tmpl` converter; not used by the default runtime/build path. |
 | `menu.py` | Legacy bordered TUI menu (`Menu` / `Item`). |
 | `message.py` | Unified pub/sub with channel persistence. |
 | `module.py` | Module-registry / plugin loader. |

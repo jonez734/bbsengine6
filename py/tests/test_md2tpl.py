@@ -3,8 +3,11 @@ Test suite for md2tpl.py - markdown to Smarty template converter.
 """
 
 from pathlib import Path
+import sys
 
-from bbsengine6.md2tpl import parse_frontmatter, convert_to_smarty
+import pytest
+
+from bbsengine6.md2tpl import convert_to_smarty, parse_frontmatter
 
 
 class TestParseFrontmatter:
@@ -37,7 +40,7 @@ date: 2026-04-08
 ---
 # Hello
 """
-        fm, body = parse_frontmatter(content)
+        fm, _body = parse_frontmatter(content)
         assert fm["date"] == "2026-04-08"
 
     def test_sigs_comma_separated_to_list(self):
@@ -47,7 +50,7 @@ sigs: top.foo, top.bar
 ---
 # Content
 """
-        fm, body = parse_frontmatter(content)
+        fm, _body = parse_frontmatter(content)
         assert fm["sigs"] == ["top.foo", "top.bar"]
 
     def test_sigs_no_comma_stays_string(self):
@@ -57,7 +60,7 @@ sigs: top.foo
 ---
 # Content
 """
-        fm, body = parse_frontmatter(content)
+        fm, _body = parse_frontmatter(content)
         assert fm["sigs"] == "top.foo"
 
     def test_frontmatter_key_with_hyphen(self):
@@ -108,6 +111,15 @@ class TestConvertToSmarty:
 
         assert "{extends file=" in result
         assert '{block name="header"}' in result
+
+    def test_converter_requires_optional_markdown_extra(self, monkeypatch):
+        from bbsengine6 import md2tpl
+
+        monkeypatch.setitem(sys.modules, "markdown", None)
+        with pytest.raises(RuntimeError, match="legacy-md2tpl"):
+            md2tpl.convert_to_smarty(
+                "# Hello", Path("test.md"), Path("test.tmpl")
+            )
 
     def test_frontmatter_adds_assignments(self):
         """Frontmatter adds {if isset} assignments."""

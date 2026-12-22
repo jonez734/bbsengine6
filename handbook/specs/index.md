@@ -76,7 +76,7 @@
 
 ## Build / templating
 
-- [md2tpl.md](./md2tpl.md) — Markdown → Smarty `.tmpl` converter
+- [md2tpl.md](./md2tpl.md) — deprecated manual Markdown → Smarty converter; not in the default runtime/build path
 
 ## Out of scope (HISTORICAL)
 

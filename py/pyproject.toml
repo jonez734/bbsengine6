@@ -26,7 +26,6 @@ classifiers = [
 dependencies = [
     "argcomplete",
     "bcrypt>=4.0",
-    "markdown",
     "psycopg[binary,pool]",
     "psycopg-pool",
     "python-dateutil",
@@ -43,18 +42,21 @@ bbsengine6-auth-pam = "bbsengine6.auth.pam:main"
 [tool.setuptools]
 script-files = [
     "bin/bbsengine6-ping",
-    "bin/bbsengine6-msg",
 ] 
 
 [project.optional-dependencies]
 dates = [
     "getdate-next>=0.0.1.dev202608",
 ]
+legacy-md2tpl = [
+    "markdown",
+]
 dev = [
     "pytest",
     "ruff",
     "pexpect",
     "pyte",
+    "markdown",
 ]
 
 [project.urls]

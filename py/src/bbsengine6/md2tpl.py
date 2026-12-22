@@ -1,12 +1,10 @@
 # md2tpl.py
-# Converts markdown files with frontmatter to Smarty .tmpl files
+# Deprecated legacy converter: Markdown files are rendered by the PHP web path.
 
 import argparse
 import re
 import sys
 from pathlib import Path
-
-import markdown
 
 
 def parse_frontmatter(content: str) -> tuple[dict, str]:
@@ -39,7 +37,19 @@ def convert_to_smarty(
     output_path: Path,
     parent_template: str = "blurb.tmpl",
 ) -> str:
-    """Convert markdown to Smarty template."""
+    """Convert Markdown to Smarty for legacy/manual template builds.
+
+    This converter is deprecated and is not part of the default handbook build
+    or runtime web rendering. Install the ``legacy-md2tpl`` extra to use it.
+    """
+    try:
+        import markdown
+    except ImportError as error:
+        raise RuntimeError(
+            "md2tpl is deprecated and requires the optional "
+            "'legacy-md2tpl' extra (Python-Markdown)"
+        ) from error
+
     frontmatter, body = parse_frontmatter(md_content)
 
     md = markdown.Markdown(extensions=["extra", "codehilite"])
@@ -78,6 +88,11 @@ def convert_to_smarty(
 
 
 def main():
+    print(
+        "WARNING: bbsengine6.md2tpl is deprecated; handbook Markdown is "
+        "rendered by the PHP runtime.",
+        file=sys.stderr,
+    )
     parser = argparse.ArgumentParser(description="Convert markdown to Smarty templates")
     parser.add_argument("input", type=Path, help="Input markdown file")
     parser.add_argument(

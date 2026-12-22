@@ -1497,7 +1497,7 @@ Corpus files (read from `bbsengine6/py/tests/`):
 - `test_more_prompt.py` — more-prompt.
 - `test_terminal_title.py` — terminal.
 - `test_template.py`, `test_tmpl.py` — template/MCI tokens.
-- `test_md2tpl.py` — md → tpl.
+- `test_md2tpl.py` — legacy/deprecated md → tpl converter tests.
 - `test_interactive_harness.py` — interactive.
 - `test_ed.py`, `test_ed_line.py`, `test_ed_integration.py` — editor.
 - `test_indent.py` — indent.
