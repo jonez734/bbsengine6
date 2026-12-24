@@ -190,7 +190,7 @@ the list.
   a listbox selection cannot provide command arguments or choose a nested verb.
 - The selected option's `action` runs with `state`. Its return value is `Choice.result`, and the
   optional `refused`/`reason_for` callbacks are honored as in key mode.
-- `help`, when callable, is bound to F1 and the Listbox is redrawn after it returns.
+- `help`, when callable, is bound to F1 and `?`; the Listbox is redrawn after the help callback returns. The caller can advertise these keys in its bottombar without adding a Help row to the Listbox.
 
 The Ship action menu in Empyre is the reference consumer. It enables `drawshadow=True` with the default left/bottom
 offset. Its X row remains in the list for arrow/Enter selection, Q is a direct alias, and Escape or X maps to the declared

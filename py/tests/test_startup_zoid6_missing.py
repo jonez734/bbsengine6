@@ -1,12 +1,12 @@
 """
-Tests for bbsengine6.startup.main when the 'zoid6' database does not exist.
+Tests for explicit bbsengine6 bootstrap when the 'zoid6' database does not exist.
 
 These tests cover the recovery path that was added so that
 bbsengine6.startup.main no longer fails with the misleading
 'pool is None' message when the target database is missing on the
 server. The new behavior:
 
-  * startup.main() attempts to build an admin pool against
+  * startup.main(bootstrap=True) attempts to build an admin pool against
     'postgres' when neither conn nor pool is supplied, then
     delegates to stage_zero.
   * stage_zero runs the new bbsengine6.backend.checkcreatedb
@@ -126,7 +126,8 @@ def _make_fake_conn(cur: MagicMock | None = None) -> MagicMock:
 class _Harness:
     """Context manager that wires up the standard mocks for a startup.main test.
 
-    Use ``with _Harness(...) as h:`` and then call ``startup.main(h.args)``.
+    Use ``with _Harness(...) as h:`` and then call
+    ``startup.main(h.args, bootstrap=True)``.
     Inspect ``h.run_calls`` afterwards for the recorded ordering of
     ``bbsengine6.startup.lib.runmodule`` invocations.
 
@@ -245,7 +246,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
         startup_module = importlib.import_module("bbsengine6.startup.main")
 
         with _Harness() as h:
-            result = startup_module.main(h.args, conn=None, pool=None)
+            result = startup_module.main(h.args, conn=None, pool=None, bootstrap=True)
 
         assert result is True, (
             f"startup.main should return True when missing DB is recovered; "
@@ -263,7 +264,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
         startup_module = importlib.import_module("bbsengine6.startup.main")
 
         with _Harness() as h:
-            result = startup_module.main(h.args, conn=None, pool=None)
+            result = startup_module.main(h.args, conn=None, pool=None, bootstrap=True)
 
         assert result is True
         assert h.run_calls[:2] == ["stage_zero", "stage_one"]
@@ -282,7 +283,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
                 'database "zoid6_test_missing" does not exist'
             ),
         ) as h:
-            result = startup_module.main(h.args, conn=None, pool=None)
+            result = startup_module.main(h.args, conn=None, pool=None, bootstrap=True)
 
         assert result is False, (
             f"startup should report False when admin pool also fails; "
@@ -305,7 +306,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
         with _Harness(
             getpool_raises=psycopg.OperationalError("could not connect to server"),
         ) as h:
-            result = startup_module.main(h.args, conn=None, pool=None)
+            result = startup_module.main(h.args, conn=None, pool=None, bootstrap=True)
 
         assert result is False
         # io.echo writes to syslog via the asimov logger, so caplog
@@ -326,7 +327,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
         with _Harness(
             runmodule_per_submodule={"stage_zero": False},
         ) as h:
-            result = startup_module.main(h.args, conn=None, pool=None)
+            result = startup_module.main(h.args, conn=None, pool=None, bootstrap=True)
 
         assert result is False, (
             f"startup must return False when a stage fails; got {result!r}"
@@ -347,7 +348,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
         with _Harness(
             runmodule_per_submodule={"stage_one": False},
         ) as h:
-            result = startup_module.main(h.args, conn=None, pool=None)
+            result = startup_module.main(h.args, conn=None, pool=None, bootstrap=True)
 
         assert result is False, (
             f"startup must return False when a stage fails; got {result!r}"
@@ -400,7 +401,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             ),
         ):
             args = h.args
-            result = startup_module.main(args, conn=None, pool=None)
+            result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         assert result is False, (
             f"startup should fail when checkcreatedb fails; got {result!r}"
@@ -426,7 +427,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             _Harness() as h,
         ):
             args = h.args
-            result = startup_module.main(args, conn=None, pool=None)
+            result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         assert result is True, (
             f"startup should succeed when checkcreatedb passes; "
@@ -513,7 +514,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             ),
         ):
             args = _make_args("does_not_exist")
-            result = startup_module.main(args, conn=None, pool=None)
+            result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         captured = capfd.readouterr()
         assert result is True, (
@@ -553,7 +554,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             side_effect=psycopg.OperationalError("could not connect to server"),
         ):
             args = _make_args("zoid6")
-            result = startup_module.main(args, conn=None, pool=None)
+            result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         assert result is False, (
             f"startup should report False when admin pool fails; got {result!r}"
@@ -606,7 +607,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             ) as mock_runmodule,
         ):
             args = _make_args("zoid6")
-            result = startup_module.main(args, conn=None, pool=None)
+            result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         assert result is True, (
             f"startup should succeed when stage_zero dispatches "
@@ -667,7 +668,7 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             ) as mock_runmodule,
         ):
             args = _make_args("zoid6")
-            result = startup_module.main(args, conn=None, pool=None)
+            result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         assert result is False, (
             f"startup should report False when target pool fails; got {result!r}"
@@ -720,7 +721,9 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             patch("bbsengine6.startup.lib.runmodule", return_value=True),
         ):
             args = _make_args("zoid6")
-            result = startup_module.main(args, conn=None, pool=caller_pool)
+            result = startup_module.main(
+                args, conn=None, pool=caller_pool, bootstrap=True
+            )
 
         assert result is True, (
             f"startup should reuse a matching caller pool; got {result!r}"
@@ -773,7 +776,9 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             patch("bbsengine6.startup.lib.runmodule", return_value=True),
         ):
             args = _make_args("zoid6")
-            result = startup_module.main(args, conn=None, pool=caller_pool)
+            result = startup_module.main(
+                args, conn=None, pool=caller_pool, bootstrap=True
+            )
 
         assert result is True, (
             f"startup should still succeed when caller pool mismatches; got {result!r}"
@@ -821,7 +826,9 @@ class TestStartupMainWhenZoid6DatabaseMissing:
             patch("bbsengine6.startup.lib.runmodule", return_value=True),
         ):
             args = _make_args("zoid6")
-            result = startup_module.main(args, conn=stale_caller_conn, pool=None)
+            result = startup_module.main(
+                args, conn=stale_caller_conn, pool=None, bootstrap=True
+            )
 
         assert result is True, (
             f"startup should succeed via pre-flight even with caller conn; "
@@ -951,7 +958,7 @@ class TestStartupMainZoid6MissingIntegration:
             cur.execute(f'CREATE DATABASE "{missing_db_name}"')
 
         args = _make_args(missing_db_name)
-        result = startup_module.main(args, conn=None, pool=None)
+        result = startup_module.main(args, conn=None, pool=None, bootstrap=True)
 
         assert result is True, (
             f"startup.main should succeed when DB exists; got {result!r}"

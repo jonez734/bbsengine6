@@ -249,7 +249,7 @@ class TestMainInvokesSubscribe:
         ), patch(
             "bbsengine6.io.echo"
         ):
-            result = startup_main.main(args, conn=conn)
+            result = startup_main.main(args, conn=conn, bootstrap=True)
 
         assert result is True
         subscribe.assert_called_once_with(args)
@@ -281,7 +281,7 @@ class TestMainInvokesSubscribe:
         ), patch(
             "bbsengine6.io.echo"
         ):
-            result = startup_main.main(args)
+            result = startup_main.main(args, bootstrap=True)
 
         assert result is False
         subscribe.assert_not_called()
@@ -311,7 +311,7 @@ class TestMainInvokesSubscribe:
         ), patch(
             "bbsengine6.io.echo"
         ):
-            result = startup_main.main(args)
+            result = startup_main.main(args, bootstrap=True)
 
         assert result is True
         target_conn.commit.assert_called_once()

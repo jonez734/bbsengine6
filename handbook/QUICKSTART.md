@@ -55,16 +55,23 @@ This pulls `erusev/parsedown-extra` (declared in `composer.json`) into
 
 ## 4. Bring up the database
 
-`python -m bbsengine6.startup` is the idempotent bootstrap. It runs the
+Bootstrap is an explicit, owner-only operation. It runs the
 `backend.check*` routines (role provisioning, schema ownership, schema
-import), then opens the interactive console menu.
+import); ordinary service startup never runs these privileged stages.
 
 ```bash
-python -m bbsengine6.startup
+bbsengine6 --install --databasename zoid6
 ```
 
-For a non-interactive bring-up, use the `stage_one` routine directly
-(see `py/src/bbsengine6/backend/`).
+The legacy `python -m bbsengine6.startup --bootstrap` command remains a
+bootstrap alias. Without `--bootstrap`, it performs only the unprivileged
+runtime check. The installed read-only check is:
+
+```bash
+bbsengine6 --startup --databasename zoid6
+```
+
+It is read-only and reports missing objects; it does not repair them.
 
 The startup wizard expects PostgreSQL to be reachable as the current
 user (typically via `ident` or `peer` auth on the local socket). The
@@ -140,7 +147,7 @@ Then visit `http://localhost/handbook/` for the docs and
 | Check | Command |
 |---|---|
 | Package installed | `python -c "import bbsengine6; print(bbsengine6.__file__)"` |
-| Database reachable | `python -m bbsengine6.startup` (re-run is safe) |
+| Database installed | `bbsengine6 --startup --databasename zoid6` (read-only) |
 | `bed` on PATH | `which bed` |
 | Apache config valid | `sudo apache2ctl configtest` |
 | Handbook renders | `curl -fsSL http://localhost/handbook/ \| head` |

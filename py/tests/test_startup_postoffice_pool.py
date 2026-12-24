@@ -16,10 +16,10 @@ startup_main = importlib.import_module("bbsengine6.startup.main")
 
 @pytest.mark.unit
 def test_postoffice_call_passes_target_pool():
-    src = inspect.getsource(startup_main.main)
-    call = [line for line in src.splitlines() if 'package="postoffice"' in line]
-    assert call, "postoffice runmodule call not found"
-    assert "pool=target_pool" in call[0]
+    bootstrap_src = inspect.getsource(startup_main._bootstrap_main)
+    helper_src = inspect.getsource(startup_main._run_enabled_project_startups)
+    assert "_run_enabled_project_startups(args, bed_config, target_pool)" in bootstrap_src
+    assert '"startup", package=package, pool=pool' in helper_src
 
 
 @pytest.mark.unit

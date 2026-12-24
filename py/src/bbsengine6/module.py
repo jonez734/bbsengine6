@@ -669,15 +669,18 @@ def _check_func_signature(
 
 def _stub_authenticate(
     *,
-    directory: str,
+    directory: str | None = None,
     title: str = "login",
     header: str | None = None,
     fd: int = 0,
     store_token: bool = True,
     moniker: str = "",
     debug: bool = False,
+    token_file: str | None = None,
+    account: str | None = None,
+    bed_args: Any = None,
     **kwargs: dict,
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     """Contract for a configured sign-in callable (``auth.authenticate`` in the JSON config). Never called; it defines
     the keywords a callable must accept and its return type."""
     raise NotImplementedError

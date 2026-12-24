@@ -179,22 +179,25 @@ verified against `ls py/src/bbsengine6/`.
 | `services/` | `channel`, `invite`, `member` (server-side handlers). |
 | `session/` | Generic `SessionManager` (consumed by bed); DB-backed session lifecycle. |
 | `sql/` | ~50 schema files. Helpers are `SECURITY DEFINER` and owned by the dedicated `zoid6` role — see [`../../SPEC.md`](../../SPEC.md#5-sql-schema). |
-| `startup/` | DB bring-up: `lib`, `main`, `__main__`, `message_subscription`. The `check*` modules here are thin shims over `backend/`. |
+| `startup/` | Read-only runtime readiness by default; explicit bootstrap/install mode is reserved for the database owner. Contains `lib`, `main`, `__main__`, `message_subscription`; the `check*` modules here are thin shims over `backend/`. |
 | `tests/` | Net-layer integration tests (`test_net_frames/`, plus `test_database_create.py`, `test_message_*.py`, `test_router_send_notification.py`, …). |
 | `examples/` | Demos + sample handlers (`message_demo.py`) — `notify_handler.py` was deleted in Phase 7 [2026-07-22]. |
 
 ### 2.3 Cross-package entry point
 
-`bbsengine6.startup.main` is the canonical bootstrap entry point
-(see [decisions.md §12](./decisions.md#decision-12-startupmain-as-the-canonical-bootstrap-entry-point)). `startup.main`
-loops through `("stage_zero", "stage_one", "engine", "bank")` via
-`startup.lib.runmodule`, which delegates to `console.lib.runmodule`
-with `package="bbsengine6.startup"`. `console.lib.runmodule` carries a
-`package=` kwarg (default `"bbsengine6.console"`) so the same
-mechanism serves both call sites. At the end of a successful boot,
-`startup.main._maybe_subscribe_to_bed` opens a `BedConnection` and
-subscribes to bed's message pushes (failure is non-fatal — `io.getch`
-falls back to DB polling). The subscription runs on the owner loop
+`bbsengine6.startup.main` is read-only by default: it checks the shipped
+object manifest against the target database, then runs only enabled
+runtime project hooks and the optional Bed message subscription. It does
+not connect to the `postgres` maintenance database or run DDL. The staged
+bootstrap (`stage_zero`, `stage_one`) is reached only when an installer
+passes `bootstrap=True`; `bbsengine6 --install`, `bed --install`, and the
+legacy standalone `python -m bbsengine6.startup --bootstrap` do so explicitly. See
+[decisions.md §12](./decisions.md#decision-12-startupmain-as-the-canonical-bootstrap-entry-point).
+The bootstrap loops through the stages via `startup.lib.runmodule`, which
+delegates to `console.lib.runmodule` with `package="bbsengine6.startup"`.
+At the end of successful runtime startup, `startup.main._maybe_subscribe_to_bed`
+opens a `BedConnection` and subscribes to Bed message pushes (failure is
+non-fatal — `io.getch` falls back to DB polling). The subscription runs on the owner loop
 (`startup.message_subscription.owner_loop`), a daemon thread's event loop.
 An `atexit` hook, `shutdown_owner_loop`, cancels and awaits the tasks on that
 loop so their connections close, then stops the loop and joins its thread.

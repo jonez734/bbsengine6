@@ -59,6 +59,7 @@
     {"kind": "function", "name": "engine.getflags", "args": "citext"},
     {"kind": "function", "name": "engine.log_action", "args": "citext, text, inet, text"},
     {"kind": "function", "name": "engine.checkmemberflag", "args": "text, text"},
+    {"kind": "function", "name": "engine.member_is_approved", "args": "text"},
     {"kind": "function", "name": "engine.createpgrole", "args": "text"},
     {"kind": "function", "name": "engine.createrol", "args": "text"},
     {"kind": "function", "name": "engine.deletepgrole", "args": "name"},

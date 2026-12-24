@@ -91,9 +91,12 @@ operations:
 
 - `bbsengine6 --install [database options]` runs the staged engine bootstrap.
   It creates/updates database objects and must connect as a PostgreSQL
-  superuser. This is the fresh-install path; the existing
-  `python -m bbsengine6.startup` entry point remains a bootstrap-compatible
-  invocation.
+  superuser. This is the fresh-install path; the compatibility invocation is
+  `python -m bbsengine6.startup --bootstrap`.
+- `bbsengine6.startup` module calls are read-only by default. Normal app
+  startup checks the installed object manifest using the service role; it does
+  not run `stage_zero`/`stage_one`. Only explicit installer callers opt into
+  bootstrap.
 - `bbsengine6 --startup [database options]` performs a read-only check against
   `sql/objects.json`. It returns 0 only when all required BBS Engine objects
   exist, otherwise returns 1 and lists missing objects. It is suitable for the
@@ -227,7 +230,7 @@ and the notice is how the sysop learns why member features are missing.
 ## Bootstrap stages and the migration
 
 The bootstrap (`bbsengine6 --install --databasename <db>`, or the compatible
-`python -m bbsengine6.startup --databasename <db>` invocation) runs
+`python -m bbsengine6.startup --bootstrap --databasename <db>` invocation) runs
 `stage_zero`, then `stage_one`, `engine`, and `bank`. `stage_one` runs
 `checkclasses`, which imports each classlist entry whose class is missing.
 

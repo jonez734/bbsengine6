@@ -43,7 +43,7 @@ def buildargs() -> argparse.ArgumentParser:
 
 def run_install(args: argparse.Namespace) -> int:
     """Run the existing staged bootstrap; its stage-zero gate requires sysop."""
-    result = module.run(args, "bbsengine6.startup")
+    result = module.run(args, "bbsengine6.startup", bootstrap=True)
     if result is True:
         io.echo("bbsengine6 --install complete", level="ok")
         return 0

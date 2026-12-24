@@ -27,8 +27,8 @@ def main(args, **kwargs):
             "checkclasses",
             # Phase 1+ password hardening: install
             # chk_member_password_bcrypt on engine.__member and audit
-            # the column for any legacy $1$ MD5-crypt rows. Runs every
-            # startup so operators no longer need to manually
+            # the column for any legacy $1$ MD5-crypt rows. Runs on each
+            # explicit bootstrap/install so operators no longer need to manually
             # ``psql \i bbsengine6.sql`` to land the constraint. The
             # audit log line is the operator signal during the
             # migration window; once the column is clean the warning
@@ -56,7 +56,7 @@ def main(args, **kwargs):
             # when engine.__member doesn't exist, so legacy DBs with
             # the flat-form constraint never pick up the namespaced
             # pattern. This module re-runs the DO migration on every
-            # startup; the block is a no-op when the constraint already
+            # explicit bootstrap/install; the block is a no-op when the constraint already
             # permits namespaced monikers.
             "checkmember_moniker_format",
             "checkbank",

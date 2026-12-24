@@ -524,7 +524,7 @@ def _stage_command(workspace: InboxWorkspace, words: List[str], is_sysop: bool) 
         try:
             workspace.unstage(int(words[1]))
         except (ValueError, IndexError) as exc:
-            io.echo(f"unstage: {exc}", level="error")
+            io.echo_traceback(f"unstage: {exc}", level="error")
         return "continue"
     io.echo("Unknown command or invalid arguments; type help.", level="warn")
     return "continue"
@@ -533,13 +533,13 @@ def _stage_command(workspace: InboxWorkspace, words: List[str], is_sysop: bool) 
 def _save_prompt(*, uncertain: bool = False) -> str:
     if uncertain:
         choice = io.inputchoice(
-            "{{promptcolor}}Save outcome is unknown. {{optioncolor}}[R]{{promptcolor}}etry the same batch or {{optioncolor}}[C]{{promptcolor}}ancel:{{inputcolor}} ",
+            f"{{promptcolor}}Save outcome is unknown. {{optioncolor}}[R]{{promptcolor}}etry the same batch or {{optioncolor}}[C]{{promptcolor}}ancel:{{inputcolor}} ",
             "RC",
             default="C",
         )
         return (choice or "C").upper()
     choice = io.inputchoice(
-        "{{promptcolor}}Save staged message changes? {{optioncolor}}[S]{{promptcolor}}ave, {{optioncolor}}[D]{{promptcolor}}iscard, {{optioncolor}}[C]{{promptcolor}}ancel:{{inputcolor}} ",
+        f"{{promptcolor}}Save staged message changes? {{optioncolor}}[S]{{promptcolor}}ave, {{optioncolor}}[D]{{promptcolor}}iscard, {{optioncolor}}[C]{{promptcolor}}ancel:{{inputcolor}} ",
         "SDC",
         default="C",
     )
@@ -573,14 +573,14 @@ def _run_inbox_loop(
         try:
             workspace.replace_messages(_load_messages(client, moniker))
         except Exception as exc:
-            io.echo(f"inbox: could not load inbox: {exc}", level="error")
+            io.echo_traceback(f"inbox: could not load inbox: {exc}", level="error")
             return False
 
     while True:
         _display(workspace)
         try:
             choice = read_menu(
-                "{{promptcolor}}inbox> {{inputcolor}}",
+                f"{{promptcolor}}inbox> {{inputcolor}}",
                 _menu_options(),
                 mode="line",
                 state=argparse.Namespace(is_sysop=is_sysop),
@@ -621,12 +621,12 @@ def _run_inbox_loop(
                 io.echo(notice, level="warn")
             return False
         except ValueError as exc:
-            io.echo(f"invalid command: {exc}", level="error")
+            io.echo_traceback(f"invalid command: {exc}", level="error")
             continue
         try:
             action = _stage_command(workspace, words, is_sysop)
         except (RuntimeError, TypeError, ValueError) as exc:
-            io.echo(str(exc), level="warn")
+            io.echo_traceback(str(exc), level="warn")
             continue
         if action == "continue":
             continue
@@ -634,13 +634,13 @@ def _run_inbox_loop(
             try:
                 workspace.replace_messages(_load_messages(client, moniker))
             except Exception as exc:
-                io.echo(f"inbox: could not refresh inbox: {exc}", level="error")
+                io.echo_traceback(f"inbox: could not refresh inbox: {exc}", level="error")
             continue
         if action == "discard":
             try:
                 workspace.discard()
             except RuntimeError as exc:
-                io.echo(str(exc), level="warn")
+                io.echo_traceback(f"inbox: runtime error {exc}")
                 continue
             workspace.clear_uncertain_cache()
             return True
@@ -691,7 +691,7 @@ def _run_inbox_loop(
                 workspace.operations, sort_keys=True, separators=(",", ":")
             )
             _remember_uncertain(workspace)
-            io.echo(f"inbox: Save outcome is unknown; retry the same batch: {exc}", level="error")
+            io.echo_traceback(f"inbox: Save outcome is unknown; retry the same batch: {exc}", level="error")
             continue
         if result.get("ok") is not True:
             if workspace.commit_uncertain:

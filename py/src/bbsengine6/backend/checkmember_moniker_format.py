@@ -1,11 +1,11 @@
 """
-checkmember_moniker_format - always-run migration for the moniker
+checkmember_moniker_format - bootstrap-time migration for the moniker
 constraint.
 
 The checkclasses module loads ``member.sql`` only when ``engine.__member``
 does not exist, so the inline DO migration in that file never fires on
 a pre-existing DB. This module re-runs the same migration idempotently
-on every startup so legacy installs pick up the namespaced-moniker
+on every explicit bootstrap/install so legacy installs pick up the namespaced-moniker
 pattern as soon as they're upgraded.
 
 The migration is a no-op when the constraint already permits namespaced

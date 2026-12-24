@@ -430,7 +430,8 @@ message subsystem's own docs.
 
 ### Decision
 
-DB bring-up runs through `bbsengine6.startup.main`, which loops
+Explicit DB bring-up runs through `bbsengine6.startup.main` with
+`bootstrap=True`, which loops
 `("stage_zero", "stage_one", "engine", "bank")` via
 `startup.lib.runmodule` → `console.lib.runmodule(package="bbsengine6.startup")`
 → `module.run(...)`. The thin console-script shim is
@@ -466,7 +467,12 @@ loop, which an `atexit` hook shuts down so its socket is closed at exit.
 
 ### Outcome
 
-Canonical home at `bbsengine6.backend/`. The change list is in
+Normal `bbsengine6.startup` module calls are read-only and check the
+installed object manifest. Only the explicit install entry points
+(`bbsengine6 --install`, `bed --install`, and the legacy standalone
+`python -m bbsengine6.startup --bootstrap`) pass `bootstrap=True`; runtime app
+startup must not need a privileged database role. Canonical bootstrap
+home is `bbsengine6.backend/`. The change list is in
 the Phase 0 / backend-refactor commit history (the
 `TODO_BACKEND.md` working notes were retired as part of the
 2026-09-04 doc consolidation).

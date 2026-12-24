@@ -32,3 +32,4 @@ create or replace view engine.member as
 ;
 
 grant select on engine.member to web, term, sysop, member;
+grant select (moniker) on engine.member to zoid6;

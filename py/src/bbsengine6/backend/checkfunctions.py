@@ -65,6 +65,7 @@ def main(args, **kwargs):
                 "public.manage_schema_priv",
                 "engine.getflags",
                 "engine.checkmemberflag",
+                "engine.member_is_approved",
                 # pgrole helpers (all defined in createrol.sql). See
                 # SQL_FILE_OVERRIDES for the file mapping. Installed in
                 # the target DB so console/member.py flag changes can
@@ -117,6 +118,15 @@ def main(args, **kwargs):
                     io.echo("ok", level="ok")
             else:
                 io.echo("exists", level="ok")
+        if failcount == 0 and stage == 1:
+            # engine.member_is_approved is SECURITY DEFINER owned by zoid6.
+            # Its checkmemberflag call reads member existence through the view;
+            # regrant this narrow column privilege if the view was recreated.
+            with database.cursor(conn=conn) as cur:
+                cur.execute(
+                    "GRANT SELECT (moniker) ON engine.member TO zoid6"
+                )
+
         if failcount == 0:
             conn.commit()
         else:

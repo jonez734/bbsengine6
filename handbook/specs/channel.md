@@ -294,7 +294,7 @@ and `get_channel` query through the view.
 The `chk_member_moniker_format` constraint on `engine.__member` is
 extended by `bbsengine6.sql.checkmember_moniker_format` to allow
 namespaced monikers (`^[a-zA-Z0-9_]+(?::[a-zA-Z0-9_]+)?$`). Loaded
-every startup via `bbsengine6.backend.checkmember_moniker_format`;
+on every explicit engine bootstrap via `bbsengine6.backend.checkmember_moniker_format`;
 the DO block is a no-op on already-migrated DBs.
 
 ## Permission model
@@ -758,7 +758,8 @@ connecting role doesn't own the table, the migration can't apply.
 The code path is correct; only the sandbox is limited.
 
 To verify the migration in dev: log in as `jam` (or any table
-owner) and run `python -m bbsengine6.startup` once. Subsequent
+owner) and run `bbsengine6 --install` (or the compatibility command
+`python -m bbsengine6.startup --bootstrap`) once. Subsequent
 `opencode`-role startups will see the constraint already at the
 namespaced pattern and skip.
 
@@ -855,7 +856,7 @@ Plus a startup fix: `chk_member_moniker_format` migration was
 inlined in `member.sql`, but `checkclasses` only reloads that file
 when `engine.__member` doesn't exist (which is never on existing
 DBs). Extracted to a dedicated `checkmember_moniker_format.sql` +
-`checkmember_moniker_format.py` module that runs every startup;
+`checkmember_moniker_format.py` module that runs during explicit bootstrap;
 the inline block in `member.sql` was removed.
 
 ## See also

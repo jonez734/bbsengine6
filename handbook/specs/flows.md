@@ -1,9 +1,10 @@
 # bbsengine6 End-to-End Flows
 
 > Status: canonical. Last updated 2026-09-04.
-> Trigger for every Python flow is `bbsengine6.startup.main` (see
-> [decisions.md §12](./decisions.md#decision-12-startupmain-as-the-canonical-bootstrap-entry-point)
-> for the bring-up sequence). The notify subsystem is gone; see
+> Normal app startup uses `bbsengine6.startup.main` in read-only mode.
+> Only explicit install commands opt into the privileged bootstrap (see
+> [decisions.md §12](./decisions.md#decision-12-startupmain-as-the-canonical-bootstrap-entry-point)).
+> The notify subsystem is gone; see
 > [decisions.md §15](./decisions.md#decision-15-notify-subsystem-deletion).
 
 ## Contents
@@ -20,12 +21,12 @@
 
 ### 1.1 Bootstrap
 
-**Trigger.** `python -m bbsengine6.startup` (or the
-`py/src/bbsengine6/bed.py` console-script entry point).
+**Trigger.** `bbsengine6 --install`, `bed --install`, or the legacy explicit
+bootstrap command `python -m bbsengine6.startup --bootstrap`.
 
 **Steps.**
 1. `startup.lib.buildargs` parses argv.
-2. `startup.main.main` opens the admin pool against the `postgres`
+2. The installer invokes `startup.main.main(..., bootstrap=True)`, which opens the admin pool against the `postgres`
    maintenance DB and runs `stage_zero` (creates the target DB
    if missing).
 3. `startup.main.main` selects the stage-one pool (caller-supplied
@@ -53,6 +54,19 @@ subscribed to bed's push stream.
 - `bbsengine6.startup.{lib,main,message_subscription}`.
 - `bbsengine6.console.lib.runmodule` (with `package=` kwarg).
 - `bbsengine6.database` (admin pool + stage-one pool).
+
+### 1.2 Runtime readiness
+
+**Trigger.** An ordinary app calling
+`module.run(args, "startup", package="bbsengine6")`, or
+`bbsengine6 --startup`.
+
+The engine connects only to the configured target database and checks the
+read-only object manifest. It runs enabled runtime project hooks and the
+non-fatal Bed message subscription after readiness succeeds. It never connects
+to the maintenance `postgres` database, creates roles/databases, imports SQL,
+or runs migrations. Missing objects produce a readiness failure with an
+instruction to use the explicit owner-run installer.
 - PostgreSQL `engine` schema + roles.
 - `bed.client.connection` (optional).
 
@@ -244,6 +258,7 @@ loop.
 OPERATOR                        startup.main                 backend                  console.lib        module.run       database
   │                                  │                          │                        │                  │                │
   │ python -m bbsengine6.startup     │                          │                        │                  │                │
+  │ --bootstrap                      │                          │                        │                  │                │
   ├─────────────────────────────────>│                          │                        │                  │                │
   │                                  ├─ buildargs / parse argv  │                        │                  │                │
   │                                  │                          │                        │                  │                │

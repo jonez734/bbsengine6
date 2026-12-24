@@ -222,8 +222,11 @@ bed --router zoid6.api.handler.MessageRouter   # packaged config; no /etc file
 #    "Vhost config.php resolution for Apache rewrites" for the full
 #    rationale and prerequisites.
 
-# 4. Stand up the database (idempotent)
-python -m bbsengine6.startup
+# 4. Bootstrap the database once as its owner (explicit, privileged install)
+bbsengine6 --install --databasename zoid6
+
+# 5. Check readiness as the ordinary service role (read-only)
+bbsengine6 --startup --databasename zoid6
 ```
 
 See [`handbook/QUICKSTART.md`](handbook/QUICKSTART.md) for the

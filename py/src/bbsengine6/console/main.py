@@ -91,8 +91,8 @@ def main(args, **kwargs):
             if not _schema_ready(conn):
                 io.echo(
                     f"database {args.databasename!r} is not bootstrapped "
-                    "(engine.member is missing). Run the startup bootstrap "
-                    "for this database first.",
+                    "(engine.member is missing). Run 'bbsengine6 --install' "
+                    "as the database owner first.",
                     level="error",
                 )
                 return False

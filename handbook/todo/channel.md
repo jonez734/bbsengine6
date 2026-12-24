@@ -14,8 +14,8 @@ database is `zoid6test`.
 - [x] Smoke-test the service-side startup check as the ordinary service role (no superuser required):
       `bbsengine6 --startup --databasename zoid6test --databaseuser "$USER"`
       Returned 0 and reported `installed (67/67)` as the non-superuser `opencode` role. This is a read-only manifest
-      check. The installed executable is generated from `pyproject.toml`; `python -m bbsengine6.startup` instead runs
-      the privileged bootstrap path (`stage_zero`) and is not a substitute for this check.
+       check. The installed executable is generated from `pyproject.toml`; plain `python -m bbsengine6.startup` is also
+       read-only. Only `python -m bbsengine6.startup --bootstrap` (or `bbsengine6 --install`) runs the privileged stages.
 - [x] Read-only channel CLI on `zoid6test`:
       `bbsengine6 console --databasename zoid6test --databaseuser "$USER" channel --moniker alice list`
       Returned `success: true` and the channel list. In this non-member sandbox shell, the console bottom bar also emitted

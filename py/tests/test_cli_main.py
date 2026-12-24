@@ -43,7 +43,7 @@ def test_install_dispatches_to_the_superuser_gated_bootstrap(result, expected):
     args = _args("--install", "--databasename=zoid6test")
     with patch.object(cli.module, "run", return_value=result) as run:
         assert cli.run_install(args) == expected
-    run.assert_called_once_with(args, "bbsengine6.startup")
+    run.assert_called_once_with(args, "bbsengine6.startup", bootstrap=True)
 
 
 def test_startup_check_returns_zero_only_when_manifest_is_installed():

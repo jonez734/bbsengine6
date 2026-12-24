@@ -3,9 +3,8 @@ Tests for bbsengine6.startup as a runnable subpackage.
 
 These tests pin both invocation paths the user expects to work:
 
-  1. The CLI: ``python -m bbsengine6.startup``. The ``__main__.py``
-     entrypoint calls ``lib.runmodule(args, "main")`` which dispatches
-     to ``module.run`` -> ``bbsengine6.startup.main`` -> check.
+      1. The CLI: ``python -m bbsengine6.startup``. This legacy standalone
+         command explicitly opts into the bootstrap path.
 
   2. Programmatic: ``bbsengine6.module.run(args, "bbsengine6.startup")``.
      Loads the subpackage and calls init/buildargs/main through the
@@ -277,10 +276,10 @@ class TestAccessDoesNotRaise:
         )
 
     def test_main_access_defers_to_issysop_when_pool_supplied(self):
-        """Pin that when a pool IS supplied to startup.access(),
-        we forward to issysop() (instead of unconditionally
-        returning True). This is the path the engine boot takes
-        after opening its admin pool.
+        """Only explicit bootstrap mode checks issysop in access().
+
+        Normal startup is read-only and available to the service role,
+        even if the caller already supplies a pool.
         """
         import importlib
 
@@ -295,10 +294,18 @@ class TestAccessDoesNotRaise:
         ) as mock_issysop:
             result = startup_main.access(args, "run", pool=sentinel_pool)
 
-        assert result is False, (
-            f"startup.main.access() must forward to issysop when "
-            f"a pool is supplied; got {result!r}"
-        )
+        assert result is True
+        mock_issysop.assert_not_called()
+
+        with patch(
+            "bbsengine6.startup.main.issysop",
+            return_value=False,
+        ) as mock_issysop:
+            result = startup_main.access(
+                args, "run", pool=sentinel_pool, bootstrap=True
+            )
+
+        assert result is False, "explicit bootstrap must remain sysop-gated"
         assert mock_issysop.called, "issysop must be invoked when a pool is supplied"
         # issysop should receive both args and the pool kwarg.
         call = mock_issysop.call_args
@@ -326,8 +333,8 @@ class TestModuleRunOnSubpackage:
     main() body, since the real body requires a database.
     """
 
-    def test_module_run_passes_check_and_invokes_subpackage_main(self):
-        """module.run(args, 'bbsengine6.startup') must:
+    def test_explicit_bootstrap_runs_stage_pipeline(self):
+        """module.run(..., bootstrap=True) preserves installer behavior:
           1. Load the bbsengine6.startup subpackage.
           2. Pass module.check (init/access/buildargs/main all present).
           3. Call m.main() on the subpackage, which iterates the
@@ -363,7 +370,7 @@ class TestModuleRunOnSubpackage:
                 return_value=True,
             ),
         ):
-            result = module.run(args, "bbsengine6.startup")
+            result = module.run(args, "bbsengine6.startup", bootstrap=True)
 
         # The call must not have returned False (= check failure)
         # and must not have raised AttributeError. Once check passes,
@@ -391,6 +398,115 @@ class TestModuleRunOnSubpackage:
         called_names = [c.args[1] for c in mock_runmodule.call_args_list]
         assert called_names[:2] == ["stage_zero", "stage_one"], (
             f"unexpected stage order: {called_names!r}"
+        )
+
+    def test_default_module_startup_is_read_only(self):
+        """Ordinary module startup checks readiness without admin DB/stage calls."""
+        from types import SimpleNamespace
+
+        from bbsengine6 import module
+
+        args = _make_args()
+        conn = object()
+        pool = object()
+        manifest = object()
+        report = SimpleNamespace(status="installed", present=[object()], missing=[])
+
+        with (
+            patch(
+                "bbsengine6.database.context_pool",
+                return_value=contextlib.nullcontext(pool),
+            ) as context_pool,
+            patch(
+                "bbsengine6.database.connect",
+                return_value=contextlib.nullcontext(conn),
+            ),
+            patch(
+                "bbsengine6.startup.main._load_object_manifest",
+                return_value=manifest,
+            ),
+            patch(
+                "bbsengine6.backend.objects.check_objects",
+                return_value=report,
+            ) as check_objects,
+            patch("bbsengine6.database.getpool") as getpool,
+            patch("bbsengine6.startup.lib.runmodule") as runmodule,
+            patch("bbsengine6.startup.main._maybe_subscribe_to_bed"),
+        ):
+            assert module.run(args, "bbsengine6.startup") is True
+
+        context_pool.assert_called_once_with(args, dbname="zoid6")
+        check_objects.assert_called_once_with(args, manifest, pool=pool)
+        getpool.assert_not_called()
+        runmodule.assert_not_called()
+
+    def test_default_startup_refuses_missing_manifest_objects_without_bootstrap(self):
+        from types import SimpleNamespace
+
+        from bbsengine6 import module
+
+        args = _make_args()
+        pool = object()
+        manifest = object()
+        missing = SimpleNamespace(label=lambda: "table engine.__member")
+        report = SimpleNamespace(status="partial", present=[], missing=[missing])
+
+        with (
+            patch(
+                "bbsengine6.database.context_pool",
+                return_value=contextlib.nullcontext(pool),
+            ),
+            patch(
+                "bbsengine6.startup.main._load_object_manifest",
+                return_value=manifest,
+            ),
+            patch(
+                "bbsengine6.backend.objects.check_objects",
+                return_value=report,
+            ),
+            patch("bbsengine6.startup.lib.runmodule") as runmodule,
+            patch("bbsengine6.startup.main._maybe_subscribe_to_bed"),
+        ):
+            assert module.run(args, "bbsengine6.startup") is False
+
+        runmodule.assert_not_called()
+
+    def test_default_startup_runs_enabled_project_hook_with_target_pool(self):
+        from types import SimpleNamespace
+
+        from bbsengine6 import module
+
+        args = _make_args(
+            bed_config={"postoffice": {"enabled": True, "required": True}}
+        )
+        pool = object()
+        manifest = object()
+        report = SimpleNamespace(status="installed", present=[object()], missing=[])
+
+        with (
+            patch(
+                "bbsengine6.database.context_pool",
+                return_value=contextlib.nullcontext(pool),
+            ),
+            patch(
+                "bbsengine6.database.connect",
+                return_value=contextlib.nullcontext(object()),
+            ),
+            patch(
+                "bbsengine6.startup.main._load_object_manifest",
+                return_value=manifest,
+            ),
+            patch(
+                "bbsengine6.backend.objects.check_objects",
+                return_value=report,
+            ),
+            patch("bbsengine6.startup.lib.runmodule", return_value=True) as runmodule,
+            patch("bbsengine6.startup.main._maybe_subscribe_to_bed"),
+        ):
+            assert module.run(args, "bbsengine6.startup") is True
+
+        runmodule.assert_called_once_with(
+            args, "startup", package="postoffice", pool=pool, conn=None
         )
 
     def test_module_run_does_not_raise_on_subpackage_access(self):
@@ -421,7 +537,7 @@ class TestModuleRunOnSubpackage:
                 "bbsengine6.io.echo_traceback",
             ) as mock_traceback,
         ):
-            module.run(args, "bbsengine6.startup")
+            module.run(args, "bbsengine6.startup", bootstrap=True)
 
         # If the access check threw, io.echo_traceback would have
         # been called from module.check (line 731). It must not be.
@@ -438,14 +554,10 @@ class TestModuleRunOnSubpackage:
 
 
 class TestCLIStartupInvocation:
-    """Pin that python -m bbsengine6.startup doesn't blow up at
-    the access-check stage.
+    """Pin the standalone CLI's read-only default and opt-in bootstrap.
 
-    The CLI goes through __main__.py -> lib.runmodule(args, "main")
-    -> module.run(args, "main", package="bbsengine6.startup") ->
-    loads bbsengine6.startup.main -> check. With the issysop fix,
-    the access() check must not raise. Without the fix, this is
-    exactly where the user saw "unknown function init()".
+    `python -m bbsengine6.startup` is read-only. Only the explicit
+    `--bootstrap` compatibility option runs the privileged stages.
     """
 
     def test_main_module_imports_cleanly(self):
@@ -461,7 +573,8 @@ class TestCLIStartupInvocation:
         )
 
     def test_main_access_does_not_cascade_to_check_failure(self):
-        """Walk the same code path as ``python -m bbsengine6.startup``:
+        """Walk the explicit bootstrap code path used by
+        ``python -m bbsengine6.startup --bootstrap``:
         import the __main__ module's logic, but instead of running it
         end-to-end, invoke the inner module.run for the
         bbsengine6.startup.main subpackage. The check must succeed
@@ -500,7 +613,9 @@ class TestCLIStartupInvocation:
             with patch(
                 "bbsengine6.io.echo_traceback",
             ) as mock_traceback:
-                module.run(args, "main", package="bbsengine6.startup")
+                module.run(
+                    args, "main", package="bbsengine6.startup", bootstrap=True
+                )
 
         for call in mock_traceback.call_args_list:
             msg = str(call)

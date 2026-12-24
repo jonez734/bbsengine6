@@ -50,7 +50,7 @@ def _harness(runmodule_returns=True, runmodule_by_package=None):
 
 def _run(args, bed_config=None):
     return importlib.import_module("bbsengine6.startup.main").main(
-        args, conn=None, pool=None, bed_config=bed_config
+        args, conn=None, pool=None, bed_config=bed_config, bootstrap=True
     )
 
 

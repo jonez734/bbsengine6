@@ -433,6 +433,7 @@ def _read_listbox(
             return ListboxResult("redraw")
 
         custom_keys["KEY_F1"] = show_help
+        custom_keys["?"] = show_help
 
     listbox_args = args if args is not None else argparse.Namespace(debug=False)
     listbox = Listbox(

@@ -96,8 +96,8 @@ with the description `zoid6 install: initial pool`, and a drawn-down pool is not
 ## Legacy member credits migration
 
 `engine.__member.credits` is legacy. After authentication, the caller invokes the member migration helper to move it into
-the exact-moniker bank account on the caller's transaction. This is not the pre-auth database bootstrap in
-`bbsengine6.startup.main`:
+the exact-moniker bank account on the caller's transaction. This is not the
+explicit, owner-run database bootstrap in `bbsengine6.startup.main`:
 
 - Positive legacy credits are added to the account, then the member column is set to NULL.
 - A zero legacy value receives the caller-configured initial bank amount from the caller-named pool, then is set to NULL.

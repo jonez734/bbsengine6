@@ -58,16 +58,14 @@ def _maybe_subscribe_to_bed(args, **kwargs) -> bool:
 
 
 def access(args, op, **kwargs) -> bool:
-    # The access check runs before any DB connection is established
-    # (e.g. casino's __main__ calls runmodule("startup", ...) before
-    # opening a pool). issysop needs a conn/pool to query pg_auth_members;
-    # without one it returns False and the whole startup aborts, which is
-    # wrong - the conn gets built later inside main(). Treat no-conn as
-    # "access granted" and defer the real sysop check to main() once the
-    # pool is up. If a conn/pool IS available, defer to issysop so
-    # the check still applies when called from a context that has one
-    # (e.g. the engine boot path).
+    # Normal startup is read-only and available to the service role. Only
+    # explicit bootstrap/install callers may reach stage_zero/stage_one;
+    # their stage-level access checks enforce the required owner privileges.
+    if not kwargs.get("bootstrap"):
+        return True
     if "conn" not in kwargs and "pool" not in kwargs:
+        # The bootstrap main opens the postgres maintenance pool itself;
+        # stage_zero performs the privileged check once that pool exists.
         return True
     return issysop(args, **kwargs)
 
@@ -165,7 +163,7 @@ _OPTIONAL_PROJECT_STARTUPS = {
 }
 
 
-def _run_enabled_project_startups(args, bed_config, pool) -> bool:
+def _run_enabled_project_startups(args, bed_config, pool=None, conn=None) -> bool:
     """Run only project startup hooks explicitly enabled by Bed config.
 
     Missing config sections and ``enabled: false`` mean opt-out. An enabled
@@ -211,7 +209,7 @@ def _run_enabled_project_startups(args, bed_config, pool) -> bool:
 
         try:
             result = lib.runmodule(
-                args, "startup", package=package, pool=pool
+                args, "startup", package=package, pool=pool, conn=conn
             )
         except Exception as exc:
             if required:
@@ -239,9 +237,9 @@ def _run_enabled_project_startups(args, bed_config, pool) -> bool:
 def _report_objects_status(args, pool) -> None:
     """Report bbsengine6's object status from its shipped manifest. Read-only.
 
-    Informational: a partial or not-installed status is printed, not fatal, so
-    startup (which creates these objects) keeps its existing behavior. zoid6's
-    install is the step that refuses when bbsengine6 is not installed.
+    Informational after the explicit bootstrap: a partial or not-installed
+    status is printed, not fatal. The default runtime path uses
+    :func:`verify_installed_objects` and refuses when objects are missing.
     """
     from importlib import resources
 
@@ -261,7 +259,7 @@ def _report_objects_status(args, pool) -> None:
         io.echo(f"  missing: {obj.label()}", level="error")
 
 
-def main(args, **kwargs) -> bool:
+def _bootstrap_main(args, **kwargs) -> bool:
     def _runstage(args, name, **kwargs):
         pkg = lib.BACKEND_STAGES.get(name)
         if pkg is not None:
@@ -399,3 +397,98 @@ def main(args, **kwargs) -> bool:
 
     _maybe_subscribe_to_bed(args)
     return True
+
+
+def _load_object_manifest():
+    """Load the installed-object contract used by read-only startup checks."""
+    from importlib import resources
+
+    from bbsengine6.backend import objects
+
+    text = resources.files("bbsengine6").joinpath("sql/objects.json").read_text(
+        encoding="utf-8"
+    )
+    return objects.load_manifest(json.loads(text))
+
+
+def verify_installed_objects(args, *, conn=None, pool=None):
+    """Return the engine manifest report without running DDL or migrations."""
+    from bbsengine6.backend import objects
+
+    manifest = _load_object_manifest()
+    if conn is not None:
+        return objects.check_objects(args, manifest, conn=conn)
+    if pool is not None:
+        return objects.check_objects(args, manifest, pool=pool)
+    raise ValueError("verify_installed_objects needs conn= or pool=")
+
+
+def _read_only_main(args, **kwargs) -> bool:
+    """Check readiness and run runtime hooks without privileged bootstrap."""
+    caller_conn = kwargs.pop("conn", None)
+    caller_pool = kwargs.pop("pool", None)
+    bed_config = kwargs.pop("bed_config", None)
+    if bed_config is None:
+        candidate = getattr(args, "bed_config", None)
+        bed_config = candidate if isinstance(candidate, dict) else None
+
+    def _check_and_start(pool=None, conn=None) -> bool:
+        try:
+            report = verify_installed_objects(args, conn=conn, pool=pool)
+        except Exception as exc:  # noqa: BLE001 - module boundary must fail closed
+            io.echo(
+                "bbsengine6 startup: readiness check failed "
+                f"({type(exc).__name__})",
+                level="error",
+            )
+            return False
+
+        if report.status != "installed":
+            io.echo(
+                f"bbsengine6 startup: {report.status} "
+                f"({len(report.present)}/{len(report.present) + len(report.missing)})",
+                level="error",
+            )
+            for missing in report.missing:
+                io.echo(f"  missing: {missing.label()}", level="error")
+            io.echo(
+                "Run 'bbsengine6 --install' as the database owner to bootstrap "
+                "or update engine objects.",
+                level="error",
+            )
+            return False
+
+        total = len(report.present) + len(report.missing)
+        io.echo(
+            f"bbsengine6 startup: ready ({len(report.present)}/{total})",
+            level="ok",
+        )
+        if not _run_enabled_project_startups(
+            args, bed_config, pool=pool, conn=conn
+        ):
+            return False
+        _maybe_subscribe_to_bed(args)
+        return True
+
+    try:
+        if caller_conn is not None:
+            return _check_and_start(pool=caller_pool, conn=caller_conn)
+        if caller_pool is not None:
+            return _check_and_start(pool=caller_pool)
+        with database.context_pool(args, dbname=args.databasename) as pool:
+            return _check_and_start(pool=pool)
+    except Exception as exc:  # noqa: BLE001 - do not leak DSN details
+        io.echo(
+            "bbsengine6 startup: database connection failed "
+            f"({type(exc).__name__})",
+            level="error",
+        )
+        return False
+
+
+def main(args, **kwargs) -> bool:
+    """Read-only runtime startup; bootstrap only when explicitly requested."""
+    bootstrap = bool(kwargs.pop("bootstrap", False))
+    if bootstrap:
+        return _bootstrap_main(args, **kwargs)
+    return _read_only_main(args, **kwargs)

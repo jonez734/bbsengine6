@@ -71,7 +71,7 @@ The account uses the exact member moniker and the legacy `engine.__member.credit
 field is stored as NULL for new members. After authentication, the caller invokes the
 bbsengine6 migration helper to move a legacy non-NULL credits value into that account
 exactly once, then clear the field. This is a per-authenticated-member session hook,
-not the pre-auth database bootstrap in `bbsengine6.startup.main`.
+not the explicit, privileged bootstrap path in `bbsengine6.startup.main`.
 The console does not offer direct edits to the legacy credits field; bank adjustments
 go through the bank operations and write the ledger.
 

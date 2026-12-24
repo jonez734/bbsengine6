@@ -104,6 +104,26 @@ def test_escape_without_a_default_returns_empty_choice():
     assert read_menu("Choose: ", spec, mode="listbox") == Choice("")
 
 
+def test_callable_help_binds_f1_and_question_mark_without_a_menu_row():
+    calls = []
+
+    def show_help():
+        calls.append("help")
+
+    spec = [MenuOption("L", "Load")]
+    ScriptedListbox.result = ListboxResult("cancelled")
+
+    read_menu("Choose: ", spec, mode="listbox", help=show_help)
+
+    listbox = ScriptedListbox.instances[0]
+    assert [item.content for item in listbox.items] == ["[L] Load"]
+    assert "KEY_F1" in listbox.custom_keys
+    assert "?" in listbox.custom_keys
+    assert listbox.custom_keys["KEY_F1"]().status == "redraw"
+    assert listbox.custom_keys["?"]().status == "redraw"
+    assert calls == ["help", "help"]
+
+
 def test_hidden_options_are_not_added_to_the_listbox():
     spec = [
         MenuOption("O", "Office", sysop_only=True),

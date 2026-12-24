@@ -73,6 +73,18 @@ psql -d zoid6 -f /path/to/sql/008_add_member_accountexpires.sql
 For fresh DBs the column is part of the canonical
 `bbsengine6/py/src/bbsengine6/sql/member.sql` schema.
 
+## SQL approval predicate
+
+SQL consumers that need the canonical member approval flag should call
+`engine.member_is_approved(moniker)`. It wraps
+`engine.checkmemberflag('APPROVED', moniker)` as a `zoid6`-owned
+`SECURITY DEFINER` function with a fixed `search_path`, so callers need only
+`EXECUTE` rather than direct access to the member-flag tables. The function is
+installed by stage-one `checkfunctions`; application-specific roles receive
+`EXECUTE` through their own install grants. The definer owner `zoid6` needs only
+`SELECT (moniker)` on `engine.member` for the underlying existence check;
+stage-one reapplies that narrow grant in case the view is recreated.
+
 ## Auth flow
 
 For a `LOGIN alice <password>` from an IMAP client:
