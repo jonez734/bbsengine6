@@ -12,13 +12,13 @@ matching the pattern in ``test_message_phase1_gaps.py``.
 
 Coverage:
     - ``send()`` module presence and signature
-    - ``send()`` routes to ``store_message`` with the legacy kwargs
-      (``notification_type`` -> channel, ``recipients`` -> ``recipient_monikers``)
+    - ``send()`` routes to ``store_message`` with ``message_type`` -> channel
+      and ``recipients`` -> ``recipient_monikers``
     - ``send()`` template rendering
     - ``send()`` urgency coercion (MessageUrgency, str, None, unknown)
     - ``send()`` ``args.databasename`` -> database passthrough
     - ``send()`` ``args.database`` wins over ``args.databasename``
-    - ``send()`` input validation (empty ``notification_type``,
+    - ``send()`` input validation (empty ``message_type``,
       non-list ``recipients``, non-string ``template``)
     - ``send()`` honors the ``_message_enabled`` flag
     - ``register_type_compat()`` module presence and adapter mapping
@@ -138,10 +138,10 @@ class TestDbFromArgs:
 
 
 class TestSendValidation:
-    def test_empty_notification_type_raises(self):
+    def test_empty_message_type_raises(self):
         from bbsengine6 import message
 
-        with pytest.raises(ValueError, match="notification_type"):
+        with pytest.raises(ValueError, match="message_type"):
             message.send("", ["alice"], "hi")
 
     def test_missing_recipients_raises(self):
@@ -175,7 +175,7 @@ class TestSendDisabled:
 
         with patch.object(message_service, "_message_enabled", False):
             result = message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="You were kicked",
             )
@@ -211,7 +211,7 @@ class TestSendRoutesToStoreMessage:
 
         with patch.object(message_service, "store_message", return_value=42) as sm:
             result = message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice", "bob"],
                 template="You were kicked from {table}",
                 template_vars={"table": "bj-1"},
@@ -223,7 +223,7 @@ class TestSendRoutesToStoreMessage:
         assert result == 42
         sm.assert_called_once()
         kwargs = sm.call_args.kwargs
-        # notification_type -> channel (verbatim, no prefix)
+        # message_type -> channel (verbatim, no prefix)
         assert kwargs["channel"] == "casino_kick"
         assert kwargs["sender_moniker"] == "admin"
         assert kwargs["recipient_monikers"] == ["alice", "bob"]
@@ -243,7 +243,7 @@ class TestSendRoutesToStoreMessage:
         args = SimpleNamespace(database="from_database", databasename="from_databasename")
         with patch.object(message_service, "store_message", return_value=1) as sm:
             message.send(
-                notification_type="casino.bankalert",
+                message_type="casino.bankalert",
                 recipients=["sysop"],
                 template="house_alert",
                 args=args,
@@ -255,7 +255,7 @@ class TestSendRoutesToStoreMessage:
 
         with patch.object(message_service, "store_message", return_value=1) as sm:
             message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="Kicked {who} from {where}",
                 # no template_vars at all -> {who} and {where} stay literal
@@ -269,7 +269,7 @@ class TestSendRoutesToStoreMessage:
 
         with patch.object(message_service, "store_message", return_value=1) as sm:
             message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="hi",
                 urgency="URGENT",
@@ -281,7 +281,7 @@ class TestSendRoutesToStoreMessage:
 
         with patch.object(message_service, "store_message", return_value=1) as sm:
             message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="hi",
             )
@@ -292,7 +292,7 @@ class TestSendRoutesToStoreMessage:
 
         with patch.object(message_service, "store_message", return_value=1) as sm:
             message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="hi",
             )
@@ -304,7 +304,7 @@ class TestSendRoutesToStoreMessage:
         payload = {"custom": "payload", "n": 7}
         with patch.object(message_service, "store_message", return_value=1) as sm:
             message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="hi",
                 data=payload,
@@ -318,7 +318,7 @@ class TestSendRoutesToStoreMessage:
 
         with patch.object(message_service, "store_message", return_value=1) as sm:
             result = message.send(
-                notification_type="casino_kick",
+                message_type="casino_kick",
                 recipients=["alice"],
                 template="hi",
                 should_persist=False,
@@ -334,12 +334,22 @@ class TestSendRoutesToStoreMessage:
         with patch.object(message_service, "store_message", return_value=1) as sm:
             with pytest.raises(TypeError):
                 message.send(
-                    notification_type="casino_kick",
+                    message_type="casino_kick",
                     recipients=["alice"],
                     template="hi",
                     garbage="ignored",
                 )
         sm.assert_not_called()
+
+    def test_old_message_type_keyword_is_rejected(self):
+        from bbsengine6 import message
+
+        with pytest.raises(TypeError):
+            message.send(
+                notification_type="casino_kick",
+                recipients=["alice"],
+                template="hi",
+            )
 
 class TestRegisterTypeCompatPresent:
     def test_module_exports_it(self):

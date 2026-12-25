@@ -1,81 +1,73 @@
-"""member.is_sysop(): a member is a sysop if the flag is set OR the member's role is in sysop.
+"""The sysop predicate is a narrow, definer-owned database API."""
 
-The flag (engine.map_member_flag 'SYSOP') and the Postgres role membership
-(pg_auth_members, the 'sysop' role or the member's m_<moniker> data role) are two
-sources of the same fact. Either one makes the member a sysop.
-"""
+from __future__ import annotations
 
-import unittest
+import json
+from importlib import resources
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from bbsengine6.member import lib as member
+from bbsengine6.backend import checkfunctions, objects
+
+SQL_DIR = Path(__file__).resolve().parents[1] / "src" / "bbsengine6" / "sql"
 
 
-class TestMemberIsSysop(unittest.TestCase):
-    def test_flag_true_no_role_is_sysop(self):
-        with patch.object(member, "issysop", return_value=True), \
-                patch.object(member, "_has_sysop_role", return_value=False):
-            self.assertTrue(member.is_sysop(MagicMock(), moniker="jam", pool=MagicMock()))
-
-    def test_role_only_is_sysop(self):
-        with patch.object(member, "issysop", return_value=False), \
-                patch.object(member, "_has_sysop_role", return_value=True):
-            self.assertTrue(member.is_sysop(MagicMock(), moniker="jam", pool=MagicMock()))
-
-    def test_neither_is_not_sysop(self):
-        with patch.object(member, "issysop", return_value=False), \
-                patch.object(member, "_has_sysop_role", return_value=False):
-            self.assertFalse(member.is_sysop(MagicMock(), moniker="bob", pool=MagicMock()))
-
-    def test_flag_none_falls_back_to_role(self):
-        with patch.object(member, "issysop", return_value=None), \
-                patch.object(member, "_has_sysop_role", return_value=True):
-            self.assertTrue(member.is_sysop(MagicMock(), moniker="jam", pool=MagicMock()))
+def test_member_is_sysop_sql_is_a_safe_definer_function():
+    packaged_sql = resources.files("bbsengine6").joinpath(
+        "sql/member_is_sysop.sql"
+    )
+    assert packaged_sql.is_file()
+    sql = (SQL_DIR / "member_is_sysop.sql").read_text(encoding="utf-8").lower()
+    assert "create or replace function engine.member_is_sysop(membermoniker text)" in sql
+    assert "security definer" in sql
+    assert "set search_path = pg_catalog" in sql
+    assert "select engine.checkmemberflag('sysop', $1)" in sql
+    assert "alter function engine.member_is_sysop(text) owner to zoid6" in sql
+    assert "grant select (moniker) on engine.member to zoid6" in sql
+    assert "grant execute on function engine.checkmemberflag(text, text) to zoid6" in sql
+    assert "revoke all on function engine.member_is_sysop(text) from public" in sql
+    assert "grant execute on function engine.member_is_sysop(text)" in sql
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_member_is_sysop_is_in_stage_one_function_install():
+    conn = MagicMock()
+    imported: list[str] = []
+    cursor = MagicMock()
+    cursor_context = MagicMock()
+    cursor_context.__enter__.return_value = cursor
+
+    def function_exists(_args, name, **_kwargs):
+        return name != "engine.member_is_sysop"
+
+    with patch.object(checkfunctions.lib, "_ensure_autocommit_off"), patch.object(
+        checkfunctions.database, "functionexists", side_effect=function_exists
+    ), patch.object(
+        checkfunctions.database,
+        "importsql",
+        side_effect=lambda _args, sql, **_kw: imported.append(sql) or True,
+    ), patch.object(
+        checkfunctions.database, "cursor", return_value=cursor_context
+    ), patch.object(
+        checkfunctions.lib, "retry_on_transient", side_effect=lambda call: call()
+    ), patch("bbsengine6.backend.checkfunctions.io.echo"):
+        assert checkfunctions.main(MagicMock(), conn=conn, stage=1) is True
+
+    assert imported == ["member_is_sysop.sql"]
+    assert any(
+        call.args[0] == "GRANT SELECT (moniker) ON engine.member TO zoid6"
+        for call in cursor.execute.call_args_list
+    )
+    conn.commit.assert_called_once()
 
 
-class TestSysopCheckKeepsLoginRole(unittest.TestCase):
-    """The sysop check runs as bed's login role, so it must not inherit the member role.
-
-    A plain database.connect() takes the process-wide role. For a bound member that issues
-    SET LOCAL ROLE <member>, which bed's login role cannot do, so login fails after the token
-    is minted.
-    """
-
-    def test_checkflag_connects_with_set_role_false(self):
-        from bbsengine6 import database
-        from unittest.mock import MagicMock, patch
-
-        conn = MagicMock()
-        cur = MagicMock()
-        cur.fetchone.return_value = {"checkmemberflag": True}
-        cur.rowcount = 1
-        conn.cursor.return_value.__enter__.return_value = cur
-        conn.__enter__.return_value = conn
-        pool = MagicMock()
-
-        with patch.object(database, "connect", return_value=conn) as connect, \
-                patch.object(database, "cursor", return_value=cur):
-            member.checkflag(MagicMock(), "sysop", moniker="jam", pool=pool)
-
-        self.assertIs(connect.call_args.kwargs.get("set_role"), False)
-
-    def test_has_sysop_role_connects_with_set_role_false(self):
-        from bbsengine6 import database
-        from unittest.mock import MagicMock, patch
-
-        conn = MagicMock()
-        cur = MagicMock()
-        cur.fetchone.return_value = None
-        conn.cursor.return_value.__enter__.return_value = cur
-        conn.__enter__.return_value = conn
-        pool = MagicMock()
-
-        with patch.object(database, "connect", return_value=conn) as connect, \
-                patch.object(database, "cursor", return_value=cur):
-            member._has_sysop_role(MagicMock(), "jam", pool=pool)
-
-        self.assertIs(connect.call_args.kwargs.get("set_role"), False)
+def test_member_is_sysop_is_in_the_object_manifest():
+    manifest_path = SQL_DIR / "objects.json"
+    manifest = objects.load_manifest(
+        json.loads(manifest_path.read_text(encoding="utf-8"))
+    )
+    assert any(
+        obj.kind == "function"
+        and obj.name == "engine.member_is_sysop"
+        and obj.args == "text"
+        for obj in manifest.objects
+    )

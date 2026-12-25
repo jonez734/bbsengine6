@@ -864,7 +864,7 @@ def get_queue(
     moniker: str,
     database: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Pending messages for a user (legacy notify-era API)."""
+    """Compatibility queue accessor for a user's pending messages."""
     return get_pending_messages(moniker, limit=1000, database=database)
 
 
@@ -1000,7 +1000,7 @@ def get_types(
 
 
 def send(
-    notification_type: str,
+    message_type: str,
     recipients: List[str],
     template: str,
     template_vars: Optional[Dict[str, Any]] = None,
@@ -1012,21 +1012,15 @@ def send(
     source: str = "member",
     **kwargs: Any,
 ) -> int:
-    """Send a notification through the unified message system.
+    """Send a message through the unified message system.
 
     ``source`` tags where the message came from (``member``, ``operator``,
     or a registered named source). A named source may address only the
     groups it is registered for in ``engine.__message_source``.
 
-    Thin shim over :func:`store_message` that accepts the legacy
-    ``message_delivery.send`` kwarg names.
-
     ``should_persist=False`` means "do not store": the call returns 0 and
-    nothing is written. Previously the flag was accepted and ignored, so a
-    caller expecting a transient notification would silently create a row.
-
-    Unknown keyword arguments raise TypeError. Previously they were swallowed,
-    so a misspelled option (``recipent=``) did nothing and gave no error.
+    nothing is written. Unknown keyword arguments raise TypeError so a
+    misspelled option (``recipent=``) cannot be silently ignored.
     """
     if kwargs:
         raise TypeError(
@@ -1036,8 +1030,8 @@ def send(
     if not _message_enabled:
         return 0
 
-    if not notification_type:
-        raise ValueError("notification_type is required")
+    if not message_type:
+        raise ValueError("message_type is required")
     if not recipients or not isinstance(recipients, list):
         raise ValueError("recipients must be a non-empty list")
     if not isinstance(template, str):
@@ -1050,7 +1044,7 @@ def send(
     db = _db_from_args(args)
 
     return store_message(
-        channel=notification_type,
+        channel=message_type,
         sender_moniker=sender_moniker,
         content=rendered,
         recipient_monikers=list(recipients),

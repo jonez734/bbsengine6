@@ -66,6 +66,7 @@ def main(args, **kwargs):
                 "engine.getflags",
                 "engine.checkmemberflag",
                 "engine.member_is_approved",
+                "engine.member_is_sysop",
                 # pgrole helpers (all defined in createrol.sql). See
                 # SQL_FILE_OVERRIDES for the file mapping. Installed in
                 # the target DB so console/member.py flag changes can
